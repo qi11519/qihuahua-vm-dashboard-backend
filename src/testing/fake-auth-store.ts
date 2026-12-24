@@ -1,4 +1,12 @@
 import type { AdminAccount, AuthEvent, AuthStore } from '../auth/auth.store.js';
+import type { History } from '../monitoring/history.store.js';
+
+export const emptyHistory: History = {
+  from: new Date(0),
+  to: new Date(3_600_000),
+  bucketSeconds: 60,
+  points: [],
+};
 
 /** In-memory AuthStore, so tests need no database. */
 export function createFakeAuthStore(account?: AdminAccount) {

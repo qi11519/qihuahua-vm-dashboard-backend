@@ -2,7 +2,10 @@ import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { hashPassword } from '../auth/password.js';
-import { createFakeAuthStore } from '../testing/fake-auth-store.js';
+import {
+  createFakeAuthStore,
+  emptyHistory,
+} from '../testing/fake-auth-store.js';
 
 const ORIGIN = 'https://dashboard.example.com';
 const PASSWORD = 'correct horse battery';
@@ -10,6 +13,7 @@ const LOGIN = '/api/admin/auth/login';
 const LOGOUT = '/api/admin/auth/logout';
 const SESSION = '/api/admin/auth/session';
 const OVERVIEW = '/api/admin/monitoring/overview';
+const HISTORY = '/api/admin/monitoring/history?range=1h';
 
 let passwordHash: string;
 beforeAll(async () => {
@@ -29,6 +33,7 @@ function setup({ isProduction = false, withAccount = true } = {}) {
     appOrigin: ORIGIN,
     isProduction,
     monitor: { getOverview: () => ({ status: 'unavailable' }) },
+    history: { getHistory: async () => emptyHistory },
   });
   const login = (body: object = { username: 'owner', password: PASSWORD }) =>
     request(app).post(LOGIN).set('Origin', ORIGIN).send(body);
@@ -155,7 +160,7 @@ describe('requests from other websites', () => {
 describe('private routes', () => {
   it('require login, including routes that do not exist', async () => {
     const { app } = setup();
-    for (const path of [SESSION, OVERVIEW, '/api/admin/anything']) {
+    for (const path of [SESSION, OVERVIEW, HISTORY, '/api/admin/anything']) {
       const response = await request(app).get(path);
       expect(response.status).toBe(401);
       expect(response.body).toEqual({ error: 'Login required' });
@@ -169,6 +174,15 @@ describe('private routes', () => {
       .set('Cookie', cookieFrom(await login()));
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ status: 'unavailable' });
+  });
+
+  it('show history after login, for known ranges only', async () => {
+    const { app, login } = setup();
+    const cookie = cookieFrom(await login());
+    const get = (path: string) => request(app).get(path).set('Cookie', cookie);
+    expect((await get(HISTORY)).body.points).toEqual([]);
+    expect((await get(HISTORY.replace('1h', '1y'))).status).toBe(400);
+    expect((await get(HISTORY.split('?')[0]!)).status).toBe(400);
   });
 
   it('reject made-up and expired sessions', async () => {

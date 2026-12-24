@@ -1,0 +1,70 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { HistoryStore } from './history.store.js';
+import type { AvailableOverview } from './overview.js';
+import { createRecorder } from './recorder.js';
+
+function reading(time: string, cpu: number | null): AvailableOverview {
+  return {
+    status: 'available',
+    collectedAt: `2026-12-24T10:${time}.000Z`,
+    uptimeSeconds: 1,
+    load: null,
+    cpu: { usagePercent: cpu, cores: 4 },
+    memory: { totalBytes: 1000, availableBytes: 750, cacheBytes: 0 },
+    disk: null,
+    network: null,
+    services: [],
+  };
+}
+
+function setup(save: HistoryStore['save'] = async () => undefined) {
+  const store = {
+    save: vi.fn(save),
+    deleteExpired: vi.fn(async () => undefined),
+  };
+  return { ...store, record: createRecorder(store) };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('recorder', () => {
+  it('saves one average per minute and leaves unknown values null', () => {
+    const { save, record } = setup();
+    record(reading('00:05', null));
+    record(reading('00:10', 10));
+    record(reading('00:55', 30));
+    expect(save).not.toHaveBeenCalled();
+    record(reading('01:00', 90));
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      at: new Date('2026-12-24T10:00:00.000Z'),
+      cpuPercent: 20,
+      memoryPercent: 25,
+      diskPercent: null,
+      receivedBytesPerSecond: null,
+      sentBytesPerSecond: null,
+    });
+  });
+
+  it('deletes expired rows about once an hour', async () => {
+    const { save, deleteExpired, record } = setup();
+    for (let minute = 0; minute < 60; minute++) {
+      record(reading(`${String(minute).padStart(2, '0')}:00`, 1));
+    }
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(59));
+    expect(deleteExpired).toHaveBeenCalledOnce();
+  });
+
+  it('keeps going when the database fails', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { save, record } = setup(async () => {
+      throw new Error('database down');
+    });
+    record(reading('00:00', 1));
+    record(reading('01:00', 1));
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    record(reading('02:00', 1));
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+});

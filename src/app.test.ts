@@ -2,7 +2,10 @@ import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.js';
 import type { DatabaseCheck } from './health/health.router.js';
-import { createFakeAuthStore } from './testing/fake-auth-store.js';
+import {
+  createFakeAuthStore,
+  emptyHistory,
+} from './testing/fake-auth-store.js';
 
 function appWith(checkDatabase: DatabaseCheck) {
   return createApp({
@@ -11,6 +14,7 @@ function appWith(checkDatabase: DatabaseCheck) {
     appOrigin: 'http://localhost:5173',
     isProduction: false,
     monitor: { getOverview: () => ({ status: 'unavailable' }) },
+    history: { getHistory: async () => emptyHistory },
   });
 }
 

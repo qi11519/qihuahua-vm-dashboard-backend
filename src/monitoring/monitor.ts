@@ -1,7 +1,11 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Env } from '../config/env.js';
-import { buildOverview, type Overview } from './overview.js';
+import {
+  buildOverview,
+  type AvailableOverview,
+  type Overview,
+} from './overview.js';
 import { parseSnapshot, type Snapshot } from './snapshot.js';
 
 export interface Monitor {
@@ -46,7 +50,10 @@ export function monitorCommand(env: Env): MonitorCommand | undefined {
   }
 }
 
-export function startMonitor(command: MonitorCommand | undefined): Monitor {
+export function startMonitor(
+  command: MonitorCommand | undefined,
+  onReading?: (overview: AvailableOverview) => void,
+): Monitor {
   let child: ChildProcess | undefined;
   let retryTimer: NodeJS.Timeout | undefined;
   let retryDelay = FIRST_RETRY_MS;
@@ -57,10 +64,9 @@ export function startMonitor(command: MonitorCommand | undefined): Monitor {
   function handleSnapshot(lines: string[]): void {
     const snapshot = parseSnapshot(lines);
     const now = new Date();
-    latest = {
-      overview: buildOverview(snapshot, previous, now),
-      receivedAt: now.getTime(),
-    };
+    const overview = buildOverview(snapshot, previous, now);
+    latest = { overview, receivedAt: now.getTime() };
+    onReading?.(overview);
     previous = snapshot;
     retryDelay = FIRST_RETRY_MS;
   }

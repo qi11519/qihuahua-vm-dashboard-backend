@@ -2,7 +2,9 @@ import { createApp } from './app.js';
 import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
 import { createPool } from './database/pool.js';
+import { createHistoryStore } from './monitoring/history.store.js';
 import { monitorCommand, startMonitor } from './monitoring/monitor.js';
+import { createRecorder } from './monitoring/recorder.js';
 
 function readSettings(): Env {
   try {
@@ -15,13 +17,15 @@ function readSettings(): Env {
 
 const env = readSettings();
 const pool = createPool(env);
-const monitor = startMonitor(monitorCommand(env));
+const history = createHistoryStore(pool);
+const monitor = startMonitor(monitorCommand(env), createRecorder(history));
 const app = createApp({
   checkDatabase: () => pool.query('SELECT 1'),
   authStore: createAuthStore(pool),
   appOrigin: env.APP_ORIGIN,
   isProduction: env.NODE_ENV === 'production',
   monitor,
+  history,
 });
 
 const server = app.listen(env.PORT, env.HOST, (error) => {
