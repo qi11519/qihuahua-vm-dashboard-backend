@@ -1,0 +1,33 @@
+import { createApp } from './app.js';
+import { loadEnv, type Env } from './config/env.js';
+import { createPool } from './database/pool.js';
+
+function readSettings(): Env {
+  try {
+    return loadEnv(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}
+
+const env = readSettings();
+const pool = createPool(env);
+const app = createApp({ checkDatabase: () => pool.query('SELECT 1') });
+
+const server = app.listen(env.PORT, env.HOST, (error) => {
+  if (error) {
+    console.error('Could not start:', error.message);
+    process.exit(1);
+  }
+  console.log(`Backend running at http://${env.HOST}:${env.PORT}`);
+});
+
+function shutDown(): void {
+  server.close(() => {
+    void pool.end().finally(() => process.exit(0));
+  });
+}
+
+process.once('SIGINT', shutDown);
+process.once('SIGTERM', shutDown);

@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+const port = z.coerce.number().int().min(1).max(65535);
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']),
+    HOST: z.string().min(1).default('127.0.0.1'),
+    PORT: port.default(3000),
+    DB_HOST: z.string().min(1),
+    DB_PORT: port,
+    DB_NAME: z.string().min(1),
+    DB_USER: z.string().min(1),
+    DB_PASSWORD: z
+      .string()
+      .min(1)
+      .refine((value) => value !== 'replace-me', 'must be set in .env'),
+  })
+  .refine(
+    (env) =>
+      env.NODE_ENV === 'production' ||
+      (env.DB_NAME !== 'dashboard_prod' && env.DB_USER !== 'dashboard_prod'),
+    {
+      path: ['DB_NAME'],
+      message: 'a local backend must not use the PROD database',
+    },
+  );
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Validates settings. Errors name the setting but never include its value. */
+export function loadEnv(source: NodeJS.ProcessEnv): Env {
+  const result = envSchema.safeParse(source);
+  if (!result.success) {
+    const problems = result.error.issues.map(
+      (issue) => `- ${issue.path.join('.')}: ${issue.message}`,
+    );
+    throw new Error(`Invalid settings:\n${problems.join('\n')}`);
+  }
+  return result.data;
+}
