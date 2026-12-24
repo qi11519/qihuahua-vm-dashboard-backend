@@ -7,6 +7,13 @@ const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'production']),
     HOST: z.string().min(1).default('127.0.0.1'),
     PORT: port.default(3000),
+    APP_ORIGIN: z
+      .url()
+      .refine(
+        (value) => new URL(value).origin === value,
+        'must be an address without a path or trailing slash',
+      )
+      .default('http://localhost:5173'),
     DB_HOST: z.string().min(1),
     DB_PORT: port,
     DB_NAME: z.string().min(1),
@@ -24,6 +31,11 @@ const envSchema = z
       path: ['DB_NAME'],
       message: 'a local backend must not use the PROD database',
     },
+  )
+  .refine(
+    (env) =>
+      env.NODE_ENV !== 'production' || env.APP_ORIGIN.startsWith('https://'),
+    { path: ['APP_ORIGIN'], message: 'must use https in production' },
   );
 
 export type Env = z.infer<typeof envSchema>;

@@ -47,4 +47,15 @@ describe('loadEnv', () => {
       /PROD database/,
     );
   });
+
+  it('requires an exact https frontend address in production', () => {
+    const production = { ...valid, NODE_ENV: 'production' };
+    expect(() => loadEnv(production)).toThrow(/https/);
+    expect(() =>
+      loadEnv({ ...production, APP_ORIGIN: 'https://example.com/' }),
+    ).toThrow(/trailing slash/);
+    expect(
+      loadEnv({ ...production, APP_ORIGIN: 'https://example.com' }).APP_ORIGIN,
+    ).toBe('https://example.com');
+  });
 });

@@ -10,6 +10,9 @@
     "dev": "tsx watch --env-file=.env src/server.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
+    "migrate": "tsx --env-file=.env src/database/migrate.ts",
+    "admin:create": "tsx --env-file=.env src/cli/admin.ts create",
+    "admin:reset-password": "tsx --env-file=.env src/cli/admin.ts reset-password",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
@@ -17,7 +20,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "argon2": "^0.45.3",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^9.0.0",
+    "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
