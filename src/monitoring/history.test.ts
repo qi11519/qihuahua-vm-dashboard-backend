@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { GameServer } from '../games/games.js';
 import type { HistoryStore } from './history.store.js';
 import type { AvailableOverview } from './overview.js';
 import { createRecorder } from './recorder.js';
@@ -17,12 +18,26 @@ function reading(time: string, cpu: number | null): AvailableOverview {
   };
 }
 
+const game: GameServer = {
+  id: 'corekeeper',
+  name: 'Core Keeper',
+  state: 'running',
+  runningSince: null,
+  cpuPercent: 5,
+  memoryBytes: 1000,
+  players: ['One', 'Two'],
+  lastSavedAt: null,
+};
+
 function setup(save: HistoryStore['save'] = async () => undefined) {
   const store = {
     save: vi.fn(save),
+    saveGame: vi.fn(async () => undefined),
     deleteExpired: vi.fn(async () => undefined),
   };
-  return { ...store, record: createRecorder(store) };
+  const recordAll = createRecorder(store);
+  const record = (overview: AvailableOverview) => recordAll(overview, [game]);
+  return { ...store, record };
 }
 
 afterEach(() => {
@@ -44,6 +59,18 @@ describe('recorder', () => {
       diskPercent: null,
       receivedBytesPerSecond: null,
       sentBytesPerSecond: null,
+    });
+  });
+
+  it('saves game servers too', () => {
+    const { saveGame, record } = setup();
+    record(reading('00:05', 1));
+    record(reading('01:00', 1));
+    expect(saveGame).toHaveBeenCalledExactlyOnceWith('corekeeper', {
+      at: new Date('2026-12-24T10:00:00.000Z'),
+      cpuPercent: 5,
+      memoryBytes: 1000,
+      playerCount: 2,
     });
   });
 

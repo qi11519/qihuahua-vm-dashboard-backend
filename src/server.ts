@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
 import { createPool } from './database/pool.js';
+import { captureConsole, createLogBuffer } from './logs/log-buffer.js';
 import { createHistoryStore } from './monitoring/history.store.js';
 import { monitorCommand, startMonitor } from './monitoring/monitor.js';
 import { createRecorder } from './monitoring/recorder.js';
@@ -15,6 +16,9 @@ function readSettings(): Env {
   }
 }
 
+const logs = createLogBuffer();
+captureConsole(logs);
+
 const env = readSettings();
 const pool = createPool(env);
 const history = createHistoryStore(pool);
@@ -26,6 +30,8 @@ const app = createApp({
   isProduction: env.NODE_ENV === 'production',
   monitor,
   history,
+  logs,
+  logRequest: (line) => console.log(line),
 });
 
 const server = app.listen(env.PORT, env.HOST, (error) => {

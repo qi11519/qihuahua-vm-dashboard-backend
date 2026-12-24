@@ -2,6 +2,13 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Env } from '../config/env.js';
 import {
+  buildGameServers,
+  isRegisteredGame,
+  type GameServer,
+  type GameServers,
+} from '../games/games.js';
+import { createLogBuffer, type LogBuffer } from '../logs/log-buffer.js';
+import {
   buildOverview,
   type AvailableOverview,
   type Overview,
@@ -10,6 +17,9 @@ import { parseSnapshot, type Snapshot } from './snapshot.js';
 
 export interface Monitor {
   getOverview(): Overview;
+  getGameServers(): GameServers;
+  /** Empty until the game's log has been read. Private: admin only. */
+  getGameLog(gameId: string): Pick<LogBuffer, 'read'>;
   stop(): void;
 }
 
@@ -20,7 +30,7 @@ export interface MonitorCommand {
 
 /** Readings arrive every 5 seconds; after this long they are out of date. */
 const STALE_AFTER_MS = 20_000;
-const MAX_SNAPSHOT_LINES = 100;
+const MAX_SNAPSHOT_LINES = 500;
 const FIRST_RETRY_MS = 5_000;
 const LONGEST_RETRY_MS = 60_000;
 
@@ -50,23 +60,56 @@ export function monitorCommand(env: Env): MonitorCommand | undefined {
   }
 }
 
+/** Hides IP addresses and long account numbers. */
+function hideIdentifiers(line: string): string {
+  return line
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '[address]')
+    .replace(/\d{15,}/g, '[id]');
+}
+
 export function startMonitor(
   command: MonitorCommand | undefined,
-  onReading?: (overview: AvailableOverview) => void,
+  onReading?: (overview: AvailableOverview, games: GameServer[]) => void,
 ): Monitor {
   let child: ChildProcess | undefined;
   let retryTimer: NodeJS.Timeout | undefined;
   let retryDelay = FIRST_RETRY_MS;
   let stopped = false;
   let previous: Snapshot | undefined;
-  let latest: { overview: Overview; receivedAt: number } | undefined;
+  let latest:
+    | { overview: AvailableOverview; games: GameServer[]; receivedAt: number }
+    | undefined;
+
+  const gameLogs = new Map<string, LogBuffer>();
+
+  function gameLog(gameId: string): LogBuffer {
+    let log = gameLogs.get(gameId);
+    if (!log) {
+      log = createLogBuffer();
+      gameLogs.set(gameId, log);
+    }
+    return log;
+  }
+
+  function keepGameLogs({ games }: Snapshot): void {
+    for (const [id, { logLines, logRestarted }] of Object.entries(games)) {
+      if (!isRegisteredGame(id)) continue;
+      if (logRestarted) gameLogs.delete(id);
+      for (const line of logLines ?? []) {
+        gameLog(id).add('info', hideIdentifiers(line));
+      }
+    }
+  }
 
   function handleSnapshot(lines: string[]): void {
     const snapshot = parseSnapshot(lines);
     const now = new Date();
     const overview = buildOverview(snapshot, previous, now);
-    latest = { overview, receivedAt: now.getTime() };
-    onReading?.(overview);
+    const games = buildGameServers(snapshot, previous);
+    latest = { overview, games, receivedAt: now.getTime() };
+    onReading?.(overview, games);
+    keepGameLogs(snapshot);
+    if (!previous) console.log('VM monitor connected.');
     previous = snapshot;
     retryDelay = FIRST_RETRY_MS;
   }
@@ -108,11 +151,23 @@ export function startMonitor(
 
   if (command) connect(command);
 
+  function fresh() {
+    return latest && Date.now() - latest.receivedAt < STALE_AFTER_MS
+      ? latest
+      : undefined;
+  }
+
   return {
     getOverview() {
-      const isFresh = latest && Date.now() - latest.receivedAt < STALE_AFTER_MS;
-      return latest && isFresh ? latest.overview : { status: 'unavailable' };
+      return fresh()?.overview ?? { status: 'unavailable' };
     },
+    getGameServers() {
+      const reading = fresh();
+      if (!reading) return { status: 'unavailable' };
+      const { collectedAt } = reading.overview;
+      return { status: 'available', collectedAt, servers: reading.games };
+    },
+    getGameLog: gameLog,
     stop() {
       stopped = true;
       clearTimeout(retryTimer);

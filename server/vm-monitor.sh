@@ -6,6 +6,82 @@ exec </dev/null
 
 SERVICES="corekeeper postgresql@16-main docker"
 CORES=$(nproc)
+CK_LOG=/opt/servers/corekeeper/server/CoreKeeperServerLog.txt
+CK_WORLDS=/opt/servers/corekeeper/data/worlds
+ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
+
+# CPU time and memory of one service, without file cache.
+service_usage() {
+  local service=$1 group key value cpu='' memory=''
+  group=$(systemctl show "$service" -p ControlGroup --value)
+  [ -n "$group" ] || return 0
+  while read -r key value; do
+    if [ "$key" = usage_usec ]; then cpu=$value; fi
+  done 2>/dev/null <"/sys/fs/cgroup$group/cpu.stat"
+  while read -r key value; do
+    if [ "$key" = anon ]; then memory=$value; fi
+  done 2>/dev/null <"/sys/fs/cgroup$group/memory.stat"
+  if [ -n "$cpu" ] && [ -n "$memory" ]; then echo "usage $service $cpu $memory"; fi
+}
+
+# Only reads Core Keeper's log and the save time of its world file.
+corekeeper_details() {
+  local seen inode size line file saved newest=0
+  service_usage corekeeper
+
+  # The log is read again only when it has changed. New lines are sent once.
+  if [ -r "$CK_LOG" ] && seen=$(stat -c '%i %s %Y' "$CK_LOG"); then
+    if [ "$seen" != "$ck_log_seen" ]; then
+      read -r inode size _ <<<"$seen"
+      # A new or shorter file means the game restarted, so start over.
+      if [ "$inode" != "$ck_log_file" ] || [ "$size" -lt "$ck_log_size" ]; then
+        ck_log_lines=0
+      fi
+      if [ "$ck_log_lines" = 0 ]; then echo "log-start corekeeper"; fi
+      ck_players=''
+      while IFS= read -r line; do
+        case $line in
+          "lines "*) ck_log_lines=${line#lines } ;;
+          "player "*) ck_players+="$line"$'\n' ;;
+          *) echo "$line" ;;
+        esac
+      done < <(awk -v sent="$ck_log_lines" '
+        { gsub(/[[:cntrl:]]/, "") }
+        /^\[userid:[0-9]+\] player .* connected islocalplayer=/ {
+          id = $1; gsub(/[^0-9]/, "", id)
+          name = $0
+          sub(/^\[userid:[0-9]+\] player /, "", name)
+          sub(/ connected islocalplayer=.*$/, "", name)
+          online[id] = substr(name, 1, 100)
+        }
+        /^Disconnected from userid:[0-9]+/ {
+          id = $3; gsub(/[^0-9]/, "", id)
+          delete online[id]
+        }
+        # The join code and anything like a password never leave the server.
+        NR > sent && NF && tolower($0) !~ /game.?id|password|token/ {
+          fresh[count++] = substr($0, 1, 300)
+        }
+        END {
+          for (i = (count > 200 ? count - 200 : 0); i < count; i++) {
+            print "log corekeeper " fresh[i]
+          }
+          for (id in online) print "player corekeeper " online[id]
+          print "lines " NR
+        }
+      ' "$CK_LOG")
+      ck_log_seen=$seen ck_log_file=$inode ck_log_size=$size
+    fi
+    echo "players corekeeper"
+    printf '%s' "$ck_players"
+  fi
+
+  for file in "$CK_WORLDS"/*.world.gzip; do
+    saved=$(stat -c %Y "$file" 2>/dev/null) || continue
+    if [ "$saved" -gt "$newest" ]; then newest=$saved; fi
+  done
+  if [ "$newest" -gt 0 ]; then echo "world corekeeper $newest"; fi
+}
 
 snapshot() {
   local up _ a b c user nice system idle iowait irq softirq steal
@@ -55,6 +131,7 @@ snapshot() {
     done < <(systemctl show "$service" --timestamp=unix -p LoadState,ActiveState,ActiveEnterTimestamp)
     echo "service $service ${load:-unknown} ${active:-unknown} ${since:-0}"
   done
+  corekeeper_details
   echo "end"
 }
 

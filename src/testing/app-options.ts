@@ -1,0 +1,34 @@
+import type { AppDependencies } from '../app.js';
+import { createLogBuffer } from '../logs/log-buffer.js';
+import type { History } from '../monitoring/history.store.js';
+import { createFakeAuthStore } from './fake-auth-store.js';
+
+const emptyHistory: History<never> = {
+  from: new Date(0),
+  to: new Date(3_600_000),
+  bucketSeconds: 60,
+  points: [],
+};
+
+/** Everything createApp needs, with no database, VM or logs behind it. */
+export function testAppOptions(
+  changes: Partial<AppDependencies> = {},
+): AppDependencies {
+  return {
+    checkDatabase: async () => undefined,
+    authStore: createFakeAuthStore().store,
+    appOrigin: 'http://localhost:5173',
+    isProduction: false,
+    monitor: {
+      getOverview: () => ({ status: 'unavailable' }),
+      getGameServers: () => ({ status: 'unavailable' }),
+      getGameLog: () => createLogBuffer(),
+    },
+    history: {
+      getHistory: async () => emptyHistory,
+      getGameHistory: async () => emptyHistory,
+    },
+    logs: { read: () => ({ instance: 'test', entries: [] }) },
+    ...changes,
+  };
+}

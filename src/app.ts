@@ -6,12 +6,24 @@ import {
   type AdminRouterOptions,
 } from './admin/admin.router.js';
 import {
+  createPublicRouter,
+  type PublicRouterOptions,
+} from './public/public.router.js';
+import {
   createHealthRouter,
   type DatabaseCheck,
 } from './health/health.router.js';
 
-export interface AppDependencies extends AdminRouterOptions {
+export interface AppDependencies {
+  authStore: AdminRouterOptions['authStore'];
+  appOrigin: string;
+  isProduction: boolean;
+  monitor: AdminRouterOptions['monitor'] & PublicRouterOptions['monitor'];
+  history: PublicRouterOptions['history'];
+  logs: AdminRouterOptions['logs'];
   checkDatabase: DatabaseCheck;
+  /** Receives one line per change or failed request. */
+  logRequest?: (line: string) => void;
 }
 
 const handleError: ErrorRequestHandler = (error, _req, res, next) => {
@@ -37,7 +49,8 @@ const handleError: ErrorRequestHandler = (error, _req, res, next) => {
 
 export function createApp({
   checkDatabase,
-  ...adminOptions
+  logRequest,
+  ...options
 }: AppDependencies): Express {
   const app = express();
   // Trust the visitor address only when passed on by a proxy on this machine.
@@ -51,8 +64,20 @@ export function createApp({
     next();
   });
 
+  app.use((req, res, next) => {
+    // Without the query string, which could hold private values.
+    const { method, path } = req;
+    res.on('finish', () => {
+      if (method !== 'GET' || res.statusCode >= 400) {
+        logRequest?.(`${method} ${path} ${res.statusCode}`);
+      }
+    });
+    next();
+  });
+
   app.use('/api/health', createHealthRouter(checkDatabase));
-  app.use('/api/admin', createAdminRouter(adminOptions));
+  app.use('/api/public', createPublicRouter(options));
+  app.use('/api/admin', createAdminRouter(options));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found' });

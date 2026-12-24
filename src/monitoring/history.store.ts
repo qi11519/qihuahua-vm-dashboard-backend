@@ -9,6 +9,13 @@ export interface MetricSample {
   sentBytesPerSecond: number | null;
 }
 
+export interface GameSample {
+  at: Date;
+  cpuPercent: number | null;
+  memoryBytes: number | null;
+  playerCount: number | null;
+}
+
 /** How much time each choice covers, and how much each point averages. */
 export const historyRanges = {
   '1h': { seconds: 3_600, bucketSeconds: 60 },
@@ -18,18 +25,33 @@ export const historyRanges = {
 
 export type HistoryRange = keyof typeof historyRanges;
 
-export interface History {
+export interface History<Point> {
   from: Date;
   to: Date;
   bucketSeconds: number;
   /** Periods without readings are left out, never filled with zeros. */
-  points: MetricSample[];
+  points: Point[];
 }
 
 export interface HistoryStore {
   save(sample: MetricSample): Promise<void>;
+  saveGame(gameId: string, sample: GameSample): Promise<void>;
   deleteExpired(): Promise<void>;
-  getHistory(range: HistoryRange): Promise<History>;
+  getHistory(range: HistoryRange): Promise<History<MetricSample>>;
+  getGameHistory(
+    gameId: string,
+    range: HistoryRange,
+  ): Promise<History<GameSample>>;
+}
+
+function period(range: HistoryRange) {
+  const { seconds, bucketSeconds } = historyRanges[range];
+  const bucketMs = bucketSeconds * 1000;
+  const to = new Date();
+  const from = new Date(
+    Math.ceil((to.getTime() - seconds * 1000) / bucketMs) * bucketMs,
+  );
+  return { from, to, bucketSeconds };
 }
 
 export function createHistoryStore(pool: Pool): HistoryStore {
@@ -52,19 +74,32 @@ export function createHistoryStore(pool: Pool): HistoryStore {
       );
     },
 
-    async deleteExpired() {
+    async saveGame(gameId, sample) {
       await pool.query(
-        `DELETE FROM metric_sample WHERE collected_at < now() - interval '7 days'`,
+        `INSERT INTO game_sample (
+           game_id, collected_at, cpu_percent, memory_bytes, player_count
+         ) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (game_id, collected_at) DO NOTHING`,
+        [
+          gameId,
+          sample.at,
+          sample.cpuPercent,
+          sample.memoryBytes,
+          sample.playerCount,
+        ],
       );
     },
 
+    async deleteExpired() {
+      for (const table of ['metric_sample', 'game_sample']) {
+        await pool.query(
+          `DELETE FROM ${table} WHERE collected_at < now() - interval '7 days'`,
+        );
+      }
+    },
+
     async getHistory(range) {
-      const { seconds, bucketSeconds } = historyRanges[range];
-      const bucketMs = bucketSeconds * 1000;
-      const to = new Date();
-      const from = new Date(
-        Math.ceil((to.getTime() - seconds * 1000) / bucketMs) * bucketMs,
-      );
+      const { from, to, bucketSeconds } = period(range);
       const { rows } = await pool.query<MetricSample>(
         `SELECT
            date_bin(make_interval(secs => $1), collected_at, 'epoch') AS "at",
@@ -78,6 +113,23 @@ export function createHistoryStore(pool: Pool): HistoryStore {
          GROUP BY 1
          ORDER BY 1`,
         [bucketSeconds, from],
+      );
+      return { from, to, bucketSeconds, points: rows };
+    },
+
+    async getGameHistory(gameId, range) {
+      const { from, to, bucketSeconds } = period(range);
+      const { rows } = await pool.query<GameSample>(
+        `SELECT
+           date_bin(make_interval(secs => $1), collected_at, 'epoch') AS "at",
+           avg(cpu_percent) AS "cpuPercent",
+           avg(memory_bytes) AS "memoryBytes",
+           max(player_count) AS "playerCount"
+         FROM game_sample
+         WHERE game_id = $2 AND collected_at >= $3
+         GROUP BY 1
+         ORDER BY 1`,
+        [bucketSeconds, gameId, from],
       );
       return { from, to, bucketSeconds, points: rows };
     },

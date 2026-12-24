@@ -2,18 +2,16 @@ import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { hashPassword } from '../auth/password.js';
-import {
-  createFakeAuthStore,
-  emptyHistory,
-} from '../testing/fake-auth-store.js';
+import { testAppOptions } from '../testing/app-options.js';
+import { createFakeAuthStore } from '../testing/fake-auth-store.js';
 
 const ORIGIN = 'https://dashboard.example.com';
 const PASSWORD = 'correct horse battery';
 const LOGIN = '/api/admin/auth/login';
 const LOGOUT = '/api/admin/auth/logout';
 const SESSION = '/api/admin/auth/session';
-const OVERVIEW = '/api/admin/monitoring/overview';
-const HISTORY = '/api/admin/monitoring/history?range=1h';
+const LOGS = '/api/admin/logs';
+const GAME_LOGS = '/api/admin/games/corekeeper/logs';
 
 let passwordHash: string;
 beforeAll(async () => {
@@ -24,20 +22,21 @@ afterEach(() => {
 });
 
 function setup({ isProduction = false, withAccount = true } = {}) {
+  const logRequest = vi.fn();
   const fake = createFakeAuthStore(
     withAccount ? { username: 'owner', passwordHash } : undefined,
   );
-  const app = createApp({
-    checkDatabase: async () => undefined,
-    authStore: fake.store,
-    appOrigin: ORIGIN,
-    isProduction,
-    monitor: { getOverview: () => ({ status: 'unavailable' }) },
-    history: { getHistory: async () => emptyHistory },
-  });
+  const app = createApp(
+    testAppOptions({
+      authStore: fake.store,
+      appOrigin: ORIGIN,
+      isProduction,
+      logRequest,
+    }),
+  );
   const login = (body: object = { username: 'owner', password: PASSWORD }) =>
     request(app).post(LOGIN).set('Origin', ORIGIN).send(body);
-  return { app, login, ...fake };
+  return { app, login, logRequest, ...fake };
 }
 
 function cookieFrom(response: request.Response): string {
@@ -160,29 +159,33 @@ describe('requests from other websites', () => {
 describe('private routes', () => {
   it('require login, including routes that do not exist', async () => {
     const { app } = setup();
-    for (const path of [SESSION, OVERVIEW, HISTORY, '/api/admin/anything']) {
+    for (const path of [SESSION, LOGS, GAME_LOGS, '/api/admin/anything']) {
       const response = await request(app).get(path);
       expect(response.status).toBe(401);
       expect(response.body).toEqual({ error: 'Login required' });
     }
   });
 
-  it('show the VM overview after login', async () => {
-    const { app, login } = setup();
-    const response = await request(app)
-      .get(OVERVIEW)
-      .set('Cookie', cookieFrom(await login()));
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ status: 'unavailable' });
-  });
-
-  it('show history after login, for known ranges only', async () => {
+  it('show the backend and game logs after login', async () => {
     const { app, login } = setup();
     const cookie = cookieFrom(await login());
     const get = (path: string) => request(app).get(path).set('Cookie', cookie);
-    expect((await get(HISTORY)).body.points).toEqual([]);
-    expect((await get(HISTORY.replace('1h', '1y'))).status).toBe(400);
-    expect((await get(HISTORY.split('?')[0]!)).status).toBe(400);
+    for (const path of [LOGS, GAME_LOGS]) {
+      expect((await get(path)).body.entries).toEqual([]);
+      expect((await get(`${path}?after=-1`)).status).toBe(400);
+    }
+    expect((await get('/api/admin/games/other/logs')).status).toBe(404);
+  });
+
+  it('log changes and failures, without the query string', async () => {
+    const { app, login, logRequest } = setup();
+    const cookie = cookieFrom(await login());
+    await request(app).get(LOGS).set('Cookie', cookie);
+    await request(app).get(`${SESSION}?token=private`);
+    expect(logRequest.mock.calls).toEqual([
+      [`POST ${LOGIN} 200`],
+      [`GET ${SESSION} 401`],
+    ]);
   });
 
   it('reject made-up and expired sessions', async () => {

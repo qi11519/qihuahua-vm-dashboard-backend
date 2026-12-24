@@ -10,6 +10,22 @@ export interface Snapshot {
   /** Total traffic since boot. */
   network?: { receivedBytes: number; sentBytes: number };
   services: ServiceReading[];
+  /** Extra details for game servers, by service name. */
+  games: Record<string, GameReading>;
+}
+
+export interface GameReading {
+  /** CPU time used since the service started. */
+  cpuMicroseconds?: number;
+  /** Memory held by the game itself, without file cache. */
+  memoryBytes?: number;
+  /** Missing when the player list could not be read. */
+  players?: string[];
+  savedAtSeconds?: number;
+  /** New lines from the game's own log. */
+  logLines?: string[];
+  /** True when the lines start over instead of following earlier ones. */
+  logRestarted?: boolean;
 }
 
 export interface ServiceReading {
@@ -27,10 +43,44 @@ function readNumbers(values: string[], count: number): number[] | undefined {
   return numbers.every(Number.isFinite) ? numbers : undefined;
 }
 
+const MAX_PLAYERS = 100;
+
+function readGameLine(line: string, games: Snapshot['games']): void {
+  const [, name, unit, rest = ''] = /^([\w-]+) (\S+) ?(.*)$/.exec(line) ?? [];
+  if (!unit) return;
+  const game = (games[unit] ??= {});
+
+  if (name === 'players') {
+    game.players = [];
+  } else if (name === 'player') {
+    // Players choose their own names, so treat them as plain text only.
+    const player = rest.trim();
+    if (player && game.players && game.players.length < MAX_PLAYERS) {
+      game.players.push(player);
+    }
+  } else if (name === 'log') {
+    (game.logLines ??= []).push(rest);
+  } else if (name === 'log-start') {
+    game.logRestarted = true;
+  } else if (name === 'world') {
+    const [savedAt] = readNumbers([rest], 1) ?? [];
+    if (savedAt !== undefined) game.savedAtSeconds = savedAt;
+  } else {
+    const [cpu, memory] = readNumbers(rest.split(' '), 2) ?? [];
+    if (cpu === undefined || memory === undefined) return;
+    game.cpuMicroseconds = cpu;
+    game.memoryBytes = memory;
+  }
+}
+
 export function parseSnapshot(lines: string[]): Snapshot {
-  const snapshot: Snapshot = { services: [] };
+  const snapshot: Snapshot = { services: [], games: {} };
 
   for (const line of lines) {
+    if (/^(usage|players|player|world|log|log-start) /.test(line)) {
+      readGameLine(line, snapshot.games);
+      continue;
+    }
     const [name, ...values] = line.trim().split(/\s+/);
 
     if (name === 'service') {

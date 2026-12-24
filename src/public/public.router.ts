@@ -1,0 +1,139 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { z } from 'zod';
+import {
+  isRegisteredGame,
+  type GameServer,
+  type GameServers,
+} from '../games/games.js';
+import {
+  historyRanges,
+  type HistoryRange,
+  type HistoryStore,
+} from '../monitoring/history.store.js';
+import type { Monitor } from '../monitoring/monitor.js';
+import type { Overview } from '../monitoring/overview.js';
+
+export interface PublicRouterOptions {
+  monitor: Pick<Monitor, 'getOverview' | 'getGameServers'>;
+  history: Pick<HistoryStore, 'getHistory' | 'getGameHistory'>;
+}
+
+const rangeSchema = z.enum(Object.keys(historyRanges) as HistoryRange[]);
+const RANGE_ERROR = { error: 'Choose a range of 1h, 24h or 7d' };
+
+/*
+ * Visitors see these answers without logging in. Every value is listed by hand,
+ * so anything added to the internal data stays private until it is added here.
+ */
+function publicOverview(overview: Overview) {
+  if (overview.status === 'unavailable') return { status: overview.status };
+  const { memory, disk, network } = overview;
+  return {
+    status: overview.status,
+    collectedAt: overview.collectedAt,
+    uptimeSeconds: overview.uptimeSeconds,
+    load: overview.load,
+    cpu: {
+      usagePercent: overview.cpu.usagePercent,
+      cores: overview.cpu.cores,
+    },
+    memory: memory && {
+      totalBytes: memory.totalBytes,
+      availableBytes: memory.availableBytes,
+      cacheBytes: memory.cacheBytes,
+    },
+    disk: disk && {
+      totalBytes: disk.totalBytes,
+      usedBytes: disk.usedBytes,
+      availableBytes: disk.availableBytes,
+    },
+    network: network && {
+      receivedBytesPerSecond: network.receivedBytesPerSecond,
+      sentBytesPerSecond: network.sentBytesPerSecond,
+    },
+    services: overview.services.map(({ id, name, state, runningSince }) => ({
+      id,
+      name,
+      state,
+      runningSince,
+    })),
+  };
+}
+
+function publicGame(game: GameServer) {
+  return {
+    id: game.id,
+    name: game.name,
+    state: game.state,
+    runningSince: game.runningSince,
+    cpuPercent: game.cpuPercent,
+    memoryBytes: game.memoryBytes,
+    // The owner chose to show player names to visitors.
+    players: game.players,
+    lastSavedAt: game.lastSavedAt,
+  };
+}
+
+function publicGames(games: GameServers) {
+  if (games.status === 'unavailable') return { status: games.status };
+  return {
+    status: games.status,
+    collectedAt: games.collectedAt,
+    servers: games.servers.map(publicGame),
+  };
+}
+
+export function createPublicRouter({
+  monitor,
+  history,
+}: PublicRouterOptions): Router {
+  const router = Router();
+
+  router.use(
+    rateLimit({
+      windowMs: 60_000,
+      limit: 120,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'Too many requests. Try again in a minute.' },
+    }),
+  );
+  router.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  router.get('/overview', (_req, res) => {
+    res.json(publicOverview(monitor.getOverview()));
+  });
+
+  router.get('/history', async (req, res) => {
+    const range = rangeSchema.safeParse(req.query.range);
+    if (!range.success) {
+      res.status(400).json(RANGE_ERROR);
+      return;
+    }
+    res.json(await history.getHistory(range.data));
+  });
+
+  router.get('/games', (_req, res) => {
+    res.json(publicGames(monitor.getGameServers()));
+  });
+
+  router.get('/games/:id/history', async (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    const range = rangeSchema.safeParse(req.query.range);
+    if (!range.success) {
+      res.status(400).json(RANGE_ERROR);
+      return;
+    }
+    res.json(await history.getGameHistory(id, range.data));
+  });
+
+  return router;
+}

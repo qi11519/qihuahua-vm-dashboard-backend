@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadEnv } from '../config/env.js';
+import { buildGameServers } from '../games/games.js';
 import { monitorCommand, startMonitor, type Monitor } from './monitor.js';
 import { buildOverview } from './overview.js';
 import { parseSnapshot } from './snapshot.js';
@@ -14,11 +15,19 @@ network 1000 500
 service corekeeper loaded active 1766465955
 service postgresql@16-main loaded failed 0
 service docker not-found inactive 0
-service secret-service loaded active 1766465955`.split('\n');
+service secret-service loaded active 1766465955
+usage corekeeper 5000000 2000000000
+players corekeeper
+player corekeeper Miner One
+player corekeeper end
+world corekeeper 1766546083`.split('\n');
 
 const second = `uptime 105.00
+cores 4
 cpu 1100 9300
-network 6000 1500`.split('\n');
+network 6000 1500
+service corekeeper loaded active 1766465955
+usage corekeeper 9000000 2000000000`.split('\n');
 
 describe('readings', () => {
   it('turns a reading into an overview', () => {
@@ -30,12 +39,6 @@ describe('readings', () => {
     expect(overview.memory?.totalBytes).toBe(8000000 * 1024);
     expect(overview.load).toEqual([0.1, 0.2, 0.3]);
     expect(overview.services).toEqual([
-      {
-        id: 'corekeeper',
-        name: 'Core Keeper',
-        state: 'running',
-        runningSince: new Date(1766465955000).toISOString(),
-      },
       {
         id: 'postgresql',
         name: 'PostgreSQL',
@@ -49,6 +52,41 @@ describe('readings', () => {
         runningSince: null,
       },
     ]);
+  });
+
+  it('describes game servers separately', () => {
+    const [game] = buildGameServers(parseSnapshot(first), undefined);
+    expect(game).toEqual({
+      id: 'corekeeper',
+      name: 'Core Keeper',
+      state: 'running',
+      runningSince: new Date(1766465955000).toISOString(),
+      cpuPercent: null,
+      memoryBytes: 2000000000,
+      players: ['Miner One', 'end'],
+      lastSavedAt: new Date(1766546083000).toISOString(),
+    });
+    // 4 CPU seconds over 5 seconds on 4 cores.
+    const [later] = buildGameServers(
+      parseSnapshot(second),
+      parseSnapshot(first),
+    );
+    expect(later?.cpuPercent).toBeCloseTo(20);
+    expect(later?.players).toBeNull();
+  });
+
+  it('hides live game values when the server is stopped', () => {
+    const stopped = first.map((line) =>
+      line.replace('corekeeper loaded active', 'corekeeper loaded inactive'),
+    );
+    expect(
+      buildGameServers(parseSnapshot(stopped), undefined)[0],
+    ).toMatchObject({
+      state: 'stopped',
+      runningSince: null,
+      memoryBytes: null,
+      players: null,
+    });
   });
 
   it('works out CPU and network speed from two readings', () => {
@@ -114,6 +152,32 @@ describe('monitor process', () => {
     );
     vi.useFakeTimers({ now: Date.now() + 21_000 });
     expect(monitor.getOverview()).toEqual({ status: 'unavailable' });
+  });
+
+  it('keeps the game log, hiding addresses, and starts over when told', async () => {
+    const batch = (...lines: string[]) => ['begin', ...lines, 'end'];
+    const text = [
+      ...batch('log-start corekeeper', 'log corekeeper old line'),
+      ...batch('log-start corekeeper', 'log corekeeper from 10.1.2.3'),
+      ...batch('log corekeeper id 76561198000000000', 'log other nope'),
+    ].join('\n');
+    monitor = startMonitor({
+      file: process.execPath,
+      args: [
+        '-e',
+        `console.log(${JSON.stringify(text)}); setInterval(() => {}, 1000)`,
+      ],
+    });
+    await vi.waitFor(
+      () =>
+        expect(
+          monitor
+            ?.getGameLog('corekeeper')
+            .read(undefined, 0)
+            .entries.map((entry) => entry.text),
+        ).toEqual(['from [address]', 'id [id]']),
+      { timeout: 5000 },
+    );
   });
 
   it('survives a command that cannot start', async () => {

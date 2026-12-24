@@ -3,29 +3,29 @@ import { z } from 'zod';
 import type { AuthStore } from '../auth/auth.store.js';
 import { requireAdmin, requireSameOrigin } from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
-import {
-  historyRanges,
-  type HistoryRange,
-  type HistoryStore,
-} from '../monitoring/history.store.js';
+import { isRegisteredGame } from '../games/games.js';
+import type { LogBuffer } from '../logs/log-buffer.js';
 import type { Monitor } from '../monitoring/monitor.js';
 
 export interface AdminRouterOptions {
   authStore: AuthStore;
   appOrigin: string;
   isProduction: boolean;
-  monitor: Pick<Monitor, 'getOverview'>;
-  history: Pick<HistoryStore, 'getHistory'>;
+  monitor: Pick<Monitor, 'getGameLog'>;
+  logs: Pick<LogBuffer, 'read'>;
 }
 
-const rangeSchema = z.enum(Object.keys(historyRanges) as HistoryRange[]);
+const logQuerySchema = z.object({
+  instance: z.string().max(64).optional(),
+  after: z.coerce.number().int().min(0).default(0),
+});
 
 export function createAdminRouter({
   authStore,
   appOrigin,
   isProduction,
   monitor,
-  history,
+  logs,
 }: AdminRouterOptions): Router {
   const router = Router();
 
@@ -39,17 +39,29 @@ export function createAdminRouter({
   // Everything added below this line requires login.
   router.use(requireAdmin(authStore, isProduction));
 
-  router.get('/monitoring/overview', (_req, res) => {
-    res.json(monitor.getOverview());
-  });
-
-  router.get('/monitoring/history', async (req, res) => {
-    const range = rangeSchema.safeParse(req.query.range);
-    if (!range.success) {
-      res.status(400).json({ error: 'Choose a range of 1h, 24h or 7d' });
+  router.get('/logs', (req, res) => {
+    const query = logQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({ error: 'Invalid request' });
       return;
     }
-    res.json(await history.getHistory(range.data));
+    res.json(logs.read(query.data.instance, query.data.after));
+  });
+
+  router.get('/games/:id/logs', (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    const query = logQuerySchema.safeParse(req.query);
+    if (!query.success) {
+      res.status(400).json({ error: 'Invalid request' });
+      return;
+    }
+    res.json(
+      monitor.getGameLog(id).read(query.data.instance, query.data.after),
+    );
   });
 
   return router;

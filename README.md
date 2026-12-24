@@ -6,8 +6,11 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 
 - **Health check:** reports whether the API and its database are available.
 - **Admin login:** secure login and logout for a single administrator, with protection against repeated password guesses.
-- **Server overview:** live CPU, memory, disk, network, uptime and service status for the logged-in administrator.
+- **Server overview:** live CPU, memory, disk, network, uptime and service status.
 - **History:** CPU, memory, disk and network readings for the past 7 days.
+- **Game servers:** status, players online, CPU, memory and history for each game server.
+- **Visitor access:** anyone can see the server overview, history and game servers. Everything else needs the admin login.
+- **Live logs:** a read-only feed of the backend's messages and of each game server's log, for the administrator.
 
 ## Built with
 

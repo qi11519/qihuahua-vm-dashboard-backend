@@ -1,16 +1,17 @@
-import type { HistoryStore, MetricSample } from './history.store.js';
+import type { GameServer } from '../games/games.js';
+import type { HistoryStore } from './history.store.js';
 import type { AvailableOverview } from './overview.js';
 
 const MINUTE_MS = 60_000;
-const CLEAN_UP_EVERY_MINUTES = 60;
+const CLEAN_UP_EVERY_MS = 60 * MINUTE_MS;
 
-type Values = Omit<MetricSample, 'at'>;
+type Values<Key extends string> = Record<Key, number | null>;
 
 function percent(part: number, total: number): number | null {
   return total > 0 ? (part / total) * 100 : null;
 }
 
-function toValues({ cpu, memory, disk, network }: AvailableOverview): Values {
+function hostValues({ cpu, memory, disk, network }: AvailableOverview) {
   return {
     cpuPercent: cpu.usagePercent,
     memoryPercent: memory
@@ -22,52 +23,78 @@ function toValues({ cpu, memory, disk, network }: AvailableOverview): Values {
   };
 }
 
-function average(readings: Values[], key: keyof Values): number | null {
-  const known = readings
-    .map((reading) => reading[key])
-    .filter((value) => value !== null);
-  return known.length > 0
-    ? known.reduce((sum, value) => sum + value, 0) / known.length
-    : null;
+function averages<Key extends string>(readings: Values<Key>[]): Values<Key> {
+  const result = {} as Values<Key>;
+  for (const key of Object.keys(readings[0] ?? {}) as Key[]) {
+    const known = readings
+      .map((reading) => reading[key])
+      .filter((value) => value !== null);
+    result[key] =
+      known.length > 0
+        ? known.reduce<number>((sum, value) => sum + value, 0) / known.length
+        : null;
+  }
+  return result;
 }
 
-/** Saves one averaged row per minute instead of every 5-second reading. */
-export function createRecorder(
-  store: Pick<HistoryStore, 'save' | 'deleteExpired'>,
-): (overview: AvailableOverview) => void {
+/** Collects readings and hands over one average when each minute ends. */
+function perMinute<Key extends string>(
+  save: (at: Date, values: Values<Key>) => Promise<void>,
+) {
   let minute: number | undefined;
-  let readings: Values[] = [];
-  let savedMinutes = 0;
+  let readings: Values<Key>[] = [];
 
-  async function saveMinute(at: Date, values: Values[]): Promise<void> {
-    try {
-      await store.save({
-        at,
-        cpuPercent: average(values, 'cpuPercent'),
-        memoryPercent: average(values, 'memoryPercent'),
-        diskPercent: average(values, 'diskPercent'),
-        receivedBytesPerSecond: average(values, 'receivedBytesPerSecond'),
-        sentBytesPerSecond: average(values, 'sentBytesPerSecond'),
-      });
-      if (savedMinutes++ % CLEAN_UP_EVERY_MINUTES === 0) {
-        await store.deleteExpired();
-      }
-    } catch (error) {
-      console.error(
-        'Could not save VM history:',
-        error instanceof Error ? error.message : 'unknown error',
-      );
-    }
-  }
-
-  return (overview) => {
-    const time = Date.parse(overview.collectedAt);
+  return (time: number, values: Values<Key>): void => {
     const current = Math.floor(time / MINUTE_MS) * MINUTE_MS;
     if (minute !== undefined && current !== minute) {
-      void saveMinute(new Date(minute), readings);
+      save(new Date(minute), averages(readings)).catch((error: unknown) => {
+        console.error(
+          'Could not save history:',
+          error instanceof Error ? error.message : 'unknown error',
+        );
+      });
       readings = [];
     }
     minute = current;
-    readings.push(toValues(overview));
+    readings.push(values);
+  };
+}
+
+type RecorderStore = Pick<HistoryStore, 'save' | 'saveGame' | 'deleteExpired'>;
+
+/** Saves one averaged row per minute instead of every 5-second reading. */
+export function createRecorder(store: RecorderStore) {
+  let cleanedUpAt = -Infinity;
+  const recordHost = perMinute<keyof ReturnType<typeof hostValues>>(
+    async (at, values) => {
+      await store.save({ at, ...values });
+      if (at.getTime() - cleanedUpAt >= CLEAN_UP_EVERY_MS) {
+        cleanedUpAt = at.getTime();
+        await store.deleteExpired();
+      }
+    },
+  );
+  type RecordGame = ReturnType<
+    typeof perMinute<'cpuPercent' | 'memoryBytes' | 'playerCount'>
+  >;
+  const recordGame = new Map<string, RecordGame>();
+
+  return (overview: AvailableOverview, games: GameServer[]): void => {
+    const time = Date.parse(overview.collectedAt);
+    recordHost(time, hostValues(overview));
+    for (const { id, cpuPercent, memoryBytes, players } of games) {
+      let record = recordGame.get(id);
+      if (!record) {
+        record = perMinute((at, values) =>
+          store.saveGame(id, { at, ...values }),
+        );
+        recordGame.set(id, record);
+      }
+      record(time, {
+        cpuPercent,
+        memoryBytes,
+        playerCount: players?.length ?? null,
+      });
+    }
   };
 }
