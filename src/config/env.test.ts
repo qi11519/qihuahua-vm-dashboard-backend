@@ -48,6 +48,12 @@ describe('loadEnv', () => {
     );
   });
 
+  it('refuses to control the real game server outside production', () => {
+    expect(() => loadEnv({ ...valid, CONTROL_SOURCE: 'ssh' })).toThrow(
+      /CONTROL_SOURCE/,
+    );
+  });
+
   it('requires an exact https frontend address in production', () => {
     const production = { ...valid, NODE_ENV: 'production' };
     expect(() => loadEnv(production)).toThrow(/https/);

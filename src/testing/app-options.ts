@@ -1,4 +1,5 @@
 import type { AppDependencies } from '../app.js';
+import { createGameControl } from '../games/control.js';
 import { createLogBuffer } from '../logs/log-buffer.js';
 import type { History } from '../monitoring/history.store.js';
 import { createFakeAuthStore } from './fake-auth-store.js';
@@ -31,6 +32,10 @@ export function testAppOptions(
     },
     traffic: { getTraffic: async () => null },
     logs: { read: () => ({ instance: 'test', entries: [] }) },
+    control: createGameControl(undefined, {
+      begin: async () => '1',
+      finish: async () => undefined,
+    }),
     ...changes,
   };
 }

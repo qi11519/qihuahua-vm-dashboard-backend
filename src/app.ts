@@ -22,6 +22,7 @@ export interface AppDependencies {
   history: PublicRouterOptions['history'];
   traffic: AdminRouterOptions['traffic'];
   logs: AdminRouterOptions['logs'];
+  control: AdminRouterOptions['control'];
   checkDatabase: DatabaseCheck;
   /** Receives one line per change or failed request. */
   logRequest?: (line: string) => void;

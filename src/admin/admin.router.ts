@@ -1,8 +1,14 @@
-import { Router } from 'express';
+import express, { Router, type Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { AuthStore } from '../auth/auth.store.js';
-import { requireAdmin, requireSameOrigin } from '../auth/auth.middleware.js';
+import {
+  currentSession,
+  requireAdmin,
+  requireSameOrigin,
+} from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
+import { gameActions, type GameControl } from '../games/control.js';
 import { isRegisteredGame } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
 import type { Monitor } from '../monitoring/monitor.js';
@@ -15,7 +21,10 @@ export interface AdminRouterOptions {
   monitor: Pick<Monitor, 'getGameLog' | 'getBackups'>;
   traffic: Pick<TrafficStore, 'getTraffic'>;
   logs: Pick<LogBuffer, 'read'>;
+  control: GameControl;
 }
+
+const actionSchema = z.strictObject({ action: z.enum(gameActions) });
 
 const logQuerySchema = z.object({
   instance: z.string().max(64).optional(),
@@ -29,6 +38,7 @@ export function createAdminRouter({
   monitor,
   traffic,
   logs,
+  control,
 }: AdminRouterOptions): Router {
   const router = Router();
 
@@ -73,6 +83,50 @@ export function createAdminRouter({
       monitor.getGameLog(id).read(query.data.instance, query.data.after),
     );
   });
+
+  router.get('/games/:id/control', (req, res) => {
+    res.json(control.getStatus(req.params.id));
+  });
+
+  router.get('/games/:id/game-id', async (req, res) => {
+    res.json({ gameId: await control.getGameId(req.params.id) });
+  });
+
+  router.post(
+    '/games/:id/actions',
+    rateLimit({
+      windowMs: 60_000,
+      limit: 10,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      message: { error: 'Too many requests. Try again in a minute.' },
+    }),
+    express.json({ limit: '1kb' }),
+    async (req: Request<{ id: string }>, res) => {
+      const { id } = req.params;
+      const input = actionSchema.safeParse(req.body);
+      if (!input.success) {
+        res.status(400).json({ error: 'Choose start, stop or restart' });
+        return;
+      }
+      if (!control.getStatus(id).enabled) {
+        res.status(404).json({ error: 'This game cannot be controlled here' });
+        return;
+      }
+      const accepted = await control.begin({
+        action: input.data.action,
+        target: id,
+        actor: currentSession(res).username,
+        ip: req.ip,
+        requestId: res.locals.requestId as string,
+      });
+      if (!accepted) {
+        res.status(409).json({ error: 'Another action is still running' });
+        return;
+      }
+      res.status(202).json(control.getStatus(id));
+    },
+  );
 
   return router;
 }

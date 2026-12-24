@@ -19,6 +19,8 @@ const envSchema = z
       .string()
       .regex(/^[a-z0-9][a-z0-9.-]*$/i)
       .default('qihuahua-monitor'),
+    /** Start, stop and restart game servers. Live site only. */
+    CONTROL_SOURCE: z.enum(['off', 'ssh']).default('off'),
     DB_HOST: z.string().min(1),
     DB_PORT: port,
     DB_NAME: z.string().min(1),
@@ -35,6 +37,13 @@ const envSchema = z
     {
       path: ['DB_NAME'],
       message: 'a local backend must not use the PROD database',
+    },
+  )
+  .refine(
+    (env) => env.NODE_ENV === 'production' || env.CONTROL_SOURCE === 'off',
+    {
+      path: ['CONTROL_SOURCE'],
+      message: 'a local backend must not control the real game server',
     },
   )
   .refine(
