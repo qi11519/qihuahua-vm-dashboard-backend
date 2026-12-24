@@ -10,6 +10,7 @@ function appWith(checkDatabase: DatabaseCheck) {
     authStore: createFakeAuthStore().store,
     appOrigin: 'http://localhost:5173',
     isProduction: false,
+    monitor: { getOverview: () => ({ status: 'unavailable' }) },
   });
 }
 

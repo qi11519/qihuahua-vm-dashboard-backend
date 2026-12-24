@@ -14,6 +14,11 @@ const envSchema = z
         'must be an address without a path or trailing slash',
       )
       .default('http://localhost:5173'),
+    MONITOR_SOURCE: z.enum(['off', 'ssh', 'local']).default('off'),
+    MONITOR_SSH_HOST: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9.-]*$/i)
+      .default('qihuahua-monitor'),
     DB_HOST: z.string().min(1),
     DB_PORT: port,
     DB_NAME: z.string().min(1),

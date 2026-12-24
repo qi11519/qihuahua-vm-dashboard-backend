@@ -1,0 +1,144 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadEnv } from '../config/env.js';
+import { monitorCommand, startMonitor, type Monitor } from './monitor.js';
+import { buildOverview } from './overview.js';
+import { parseSnapshot } from './snapshot.js';
+
+const first = `uptime 100.00
+load 0.10 0.20 0.30
+cores 4
+cpu 1000 9000
+memory 8000000 5000000 3000000
+disk 60000 6000 54000
+network 1000 500
+service corekeeper loaded active 1766465955
+service postgresql@16-main loaded failed 0
+service docker not-found inactive 0
+service secret-service loaded active 1766465955`.split('\n');
+
+const second = `uptime 105.00
+cpu 1100 9300
+network 6000 1500`.split('\n');
+
+describe('readings', () => {
+  it('turns a reading into an overview', () => {
+    const overview = buildOverview(
+      parseSnapshot(first),
+      undefined,
+      new Date(0),
+    );
+    expect(overview.memory?.totalBytes).toBe(8000000 * 1024);
+    expect(overview.load).toEqual([0.1, 0.2, 0.3]);
+    expect(overview.services).toEqual([
+      {
+        id: 'corekeeper',
+        name: 'Core Keeper',
+        state: 'running',
+        runningSince: new Date(1766465955000).toISOString(),
+      },
+      {
+        id: 'postgresql',
+        name: 'PostgreSQL',
+        state: 'failed',
+        runningSince: null,
+      },
+      {
+        id: 'docker',
+        name: 'Docker',
+        state: 'not-installed',
+        runningSince: null,
+      },
+    ]);
+  });
+
+  it('works out CPU and network speed from two readings', () => {
+    const overview = buildOverview(
+      parseSnapshot(second),
+      parseSnapshot(first),
+      new Date(0),
+    );
+    expect(overview.cpu.usagePercent).toBe(25);
+    expect(overview.network).toEqual({
+      receivedBytesPerSecond: 1000,
+      sentBytesPerSecond: 200,
+    });
+  });
+
+  it('reports missing, broken or reset values as null, never zero', () => {
+    const empty = buildOverview(
+      parseSnapshot(['cpu x y', 'memory 1 2', 'disk', 'uptime -5']),
+      undefined,
+      new Date(0),
+    );
+    expect(empty).toMatchObject({
+      uptimeSeconds: null,
+      load: null,
+      cpu: { usagePercent: null, cores: null },
+      memory: null,
+      disk: null,
+      network: null,
+    });
+    expect(empty.services.every((item) => item.state === 'unknown')).toBe(true);
+
+    const afterReboot = buildOverview(
+      parseSnapshot(first),
+      parseSnapshot(second),
+      new Date(0),
+    );
+    expect(afterReboot.cpu.usagePercent).toBeNull();
+    expect(afterReboot.network).toBeNull();
+  });
+});
+
+describe('monitor process', () => {
+  let monitor: Monitor | undefined;
+  afterEach(() => {
+    monitor?.stop();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('reads a running command, then reports old data as unavailable', async () => {
+    const text = ['begin', ...first, 'end'].join('\n');
+    monitor = startMonitor({
+      file: process.execPath,
+      args: [
+        '-e',
+        `console.log(${JSON.stringify(text)}); setInterval(() => {}, 1000)`,
+      ],
+    });
+    expect(monitor.getOverview()).toEqual({ status: 'unavailable' });
+    await vi.waitFor(
+      () => expect(monitor?.getOverview().status).toBe('available'),
+      { timeout: 5000 },
+    );
+    vi.useFakeTimers({ now: Date.now() + 21_000 });
+    expect(monitor.getOverview()).toEqual({ status: 'unavailable' });
+  });
+
+  it('survives a command that cannot start', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    monitor = startMonitor({ file: 'no-such-command-here', args: [] });
+    await vi.waitFor(() => expect(log).toHaveBeenCalledOnce());
+    expect(monitor.getOverview()).toEqual({ status: 'unavailable' });
+  });
+
+  it('only accepts a plain SSH alias', () => {
+    const settings = {
+      NODE_ENV: 'development',
+      DB_HOST: '127.0.0.1',
+      DB_PORT: '5433',
+      DB_NAME: 'dashboard_dev',
+      DB_USER: 'dashboard_dev',
+      DB_PASSWORD: 'test-only-value',
+    };
+    expect(monitorCommand(loadEnv(settings))).toBeUndefined();
+    expect(() =>
+      loadEnv({
+        ...settings,
+        MONITOR_SOURCE: 'ssh',
+        MONITOR_SSH_HOST: '-oProxyCommand=calc',
+      }),
+    ).toThrow(/MONITOR_SSH_HOST/);
+  });
+});

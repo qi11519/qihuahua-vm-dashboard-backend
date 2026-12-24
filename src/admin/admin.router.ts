@@ -2,17 +2,20 @@ import { Router } from 'express';
 import type { AuthStore } from '../auth/auth.store.js';
 import { requireAdmin, requireSameOrigin } from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
+import type { Monitor } from '../monitoring/monitor.js';
 
 export interface AdminRouterOptions {
   authStore: AuthStore;
   appOrigin: string;
   isProduction: boolean;
+  monitor: Pick<Monitor, 'getOverview'>;
 }
 
 export function createAdminRouter({
   authStore,
   appOrigin,
   isProduction,
+  monitor,
 }: AdminRouterOptions): Router {
   const router = Router();
 
@@ -25,6 +28,10 @@ export function createAdminRouter({
 
   // Everything added below this line requires login.
   router.use(requireAdmin(authStore, isProduction));
+
+  router.get('/monitoring/overview', (_req, res) => {
+    res.json(monitor.getOverview());
+  });
 
   return router;
 }

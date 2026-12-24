@@ -9,6 +9,7 @@ const PASSWORD = 'correct horse battery';
 const LOGIN = '/api/admin/auth/login';
 const LOGOUT = '/api/admin/auth/logout';
 const SESSION = '/api/admin/auth/session';
+const OVERVIEW = '/api/admin/monitoring/overview';
 
 let passwordHash: string;
 beforeAll(async () => {
@@ -27,6 +28,7 @@ function setup({ isProduction = false, withAccount = true } = {}) {
     authStore: fake.store,
     appOrigin: ORIGIN,
     isProduction,
+    monitor: { getOverview: () => ({ status: 'unavailable' }) },
   });
   const login = (body: object = { username: 'owner', password: PASSWORD }) =>
     request(app).post(LOGIN).set('Origin', ORIGIN).send(body);
@@ -153,11 +155,20 @@ describe('requests from other websites', () => {
 describe('private routes', () => {
   it('require login, including routes that do not exist', async () => {
     const { app } = setup();
-    for (const path of [SESSION, '/api/admin/anything']) {
+    for (const path of [SESSION, OVERVIEW, '/api/admin/anything']) {
       const response = await request(app).get(path);
       expect(response.status).toBe(401);
       expect(response.body).toEqual({ error: 'Login required' });
     }
+  });
+
+  it('show the VM overview after login', async () => {
+    const { app, login } = setup();
+    const response = await request(app)
+      .get(OVERVIEW)
+      .set('Cookie', cookieFrom(await login()));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ status: 'unavailable' });
   });
 
   it('reject made-up and expired sessions', async () => {
