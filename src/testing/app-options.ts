@@ -36,6 +36,9 @@ export function testAppOptions(
       begin: async () => '1',
       finish: async () => undefined,
     }),
+    deployments: {
+      read: async () => ({ checkedAt: null, stale: false, projects: [] }),
+    },
     ...changes,
   };
 }

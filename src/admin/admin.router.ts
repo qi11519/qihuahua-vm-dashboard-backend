@@ -8,6 +8,7 @@ import {
   requireSameOrigin,
 } from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
+import type { DeploymentReader } from '../deployments/deployments.js';
 import { gameActions, type GameControl } from '../games/control.js';
 import { isRegisteredGame } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
@@ -22,6 +23,7 @@ export interface AdminRouterOptions {
   traffic: Pick<TrafficStore, 'getTraffic'>;
   logs: Pick<LogBuffer, 'read'>;
   control: GameControl;
+  deployments: DeploymentReader;
 }
 
 const actionSchema = z.strictObject({ action: z.enum(gameActions) });
@@ -39,6 +41,7 @@ export function createAdminRouter({
   traffic,
   logs,
   control,
+  deployments,
 }: AdminRouterOptions): Router {
   const router = Router();
 
@@ -57,6 +60,10 @@ export function createAdminRouter({
       backups: monitor.getBackups(),
       traffic: await traffic.getTraffic(),
     });
+  });
+
+  router.get('/deployments', async (req, res) => {
+    res.json(await deployments.read(req.query.fresh === '1'));
   });
 
   router.get('/logs', (req, res) => {

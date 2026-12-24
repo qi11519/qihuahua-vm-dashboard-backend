@@ -3,6 +3,7 @@ import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
 import { createPool } from './database/pool.js';
 import { captureConsole, createLogBuffer } from './logs/log-buffer.js';
+import { createDeploymentReader } from './deployments/deployments.js';
 import { createActionStore } from './games/action.store.js';
 import { createGameControl, sshControl } from './games/control.js';
 import { createHistoryStore } from './monitoring/history.store.js';
@@ -40,6 +41,7 @@ const app = createApp({
   traffic,
   logs,
   control: createGameControl(sshControl(env), createActionStore(pool)),
+  deployments: createDeploymentReader(),
   logRequest: (line) => console.log(line),
 });
 
