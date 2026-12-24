@@ -20,6 +20,7 @@ export interface AppDependencies {
   isProduction: boolean;
   monitor: AdminRouterOptions['monitor'] & PublicRouterOptions['monitor'];
   history: PublicRouterOptions['history'];
+  traffic: AdminRouterOptions['traffic'];
   logs: AdminRouterOptions['logs'];
   checkDatabase: DatabaseCheck;
   /** Receives one line per change or failed request. */

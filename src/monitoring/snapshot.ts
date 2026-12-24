@@ -12,6 +12,15 @@ export interface Snapshot {
   services: ServiceReading[];
   /** Extra details for game servers, by service name. */
   games: Record<string, GameReading>;
+  /** Backup results, by backup name. */
+  backups: Record<string, BackupReading>;
+}
+
+/** Zero means it has not happened yet. */
+export interface BackupReading {
+  savedAtSeconds: number;
+  sizeBytes: number;
+  failedAtSeconds: number;
 }
 
 export interface GameReading {
@@ -74,7 +83,7 @@ function readGameLine(line: string, games: Snapshot['games']): void {
 }
 
 export function parseSnapshot(lines: string[]): Snapshot {
-  const snapshot: Snapshot = { services: [], games: {} };
+  const snapshot: Snapshot = { services: [], games: {}, backups: {} };
 
   for (const line of lines) {
     if (/^(usage|players|player|world|log|log-start) /.test(line)) {
@@ -89,6 +98,18 @@ export function parseSnapshot(lines: string[]): Snapshot {
         const sinceSeconds = Number(since) || 0;
         snapshot.services.push({ unit, load, active, sinceSeconds });
       }
+      continue;
+    }
+
+    if (name === 'backup') {
+      const [id, ...numbers] = values;
+      const [saved, size, failed] = readNumbers(numbers, 3) ?? [];
+      if (!id || saved === undefined) continue;
+      snapshot.backups[id] = {
+        savedAtSeconds: saved,
+        sizeBytes: size ?? 0,
+        failedAtSeconds: failed ?? 0,
+      };
       continue;
     }
 

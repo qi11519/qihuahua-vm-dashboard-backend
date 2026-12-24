@@ -23,11 +23,13 @@ export function testAppOptions(
       getOverview: () => ({ status: 'unavailable' }),
       getGameServers: () => ({ status: 'unavailable' }),
       getGameLog: () => createLogBuffer(),
+      getBackups: () => null,
     },
     history: {
       getHistory: async () => emptyHistory,
       getGameHistory: async () => emptyHistory,
     },
+    traffic: { getTraffic: async () => null },
     logs: { read: () => ({ instance: 'test', entries: [] }) },
     ...changes,
   };

@@ -10,6 +10,7 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 - **History:** CPU, memory, disk and network readings for the past 7 days.
 - **Game servers:** status, players online, CPU, memory and history for each game server.
 - **Visitor access:** anyone can see the server overview, history and game servers. Everything else needs the admin login.
+- **Backup status and monthly traffic:** when each backup last succeeded and how much of the hosting plan's traffic is used, for the administrator.
 - **Live logs:** a read-only feed of the backend's messages and of each game server's log, for the administrator.
 
 ## Built with

@@ -1,6 +1,7 @@
-import type { GameServer } from '../games/games.js';
 import type { HistoryStore } from './history.store.js';
+import type { OnReading } from './monitor.js';
 import type { AvailableOverview } from './overview.js';
+import type { TrafficStore } from './traffic.store.js';
 
 const MINUTE_MS = 60_000;
 const CLEAN_UP_EVERY_MS = 60 * MINUTE_MS;
@@ -37,6 +38,13 @@ function averages<Key extends string>(readings: Values<Key>[]): Values<Key> {
   return result;
 }
 
+function reportFailure(error: unknown): void {
+  console.error(
+    'Could not save history:',
+    error instanceof Error ? error.message : 'unknown error',
+  );
+}
+
 /** Collects readings and hands over one average when each minute ends. */
 function perMinute<Key extends string>(
   save: (at: Date, values: Values<Key>) => Promise<void>,
@@ -47,12 +55,7 @@ function perMinute<Key extends string>(
   return (time: number, values: Values<Key>): void => {
     const current = Math.floor(time / MINUTE_MS) * MINUTE_MS;
     if (minute !== undefined && current !== minute) {
-      save(new Date(minute), averages(readings)).catch((error: unknown) => {
-        console.error(
-          'Could not save history:',
-          error instanceof Error ? error.message : 'unknown error',
-        );
-      });
+      save(new Date(minute), averages(readings)).catch(reportFailure);
       readings = [];
     }
     minute = current;
@@ -60,10 +63,11 @@ function perMinute<Key extends string>(
   };
 }
 
-type RecorderStore = Pick<HistoryStore, 'save' | 'saveGame' | 'deleteExpired'>;
+type RecorderStore = Pick<HistoryStore, 'save' | 'saveGame' | 'deleteExpired'> &
+  Pick<TrafficStore, 'saveTraffic'>;
 
 /** Saves one averaged row per minute instead of every 5-second reading. */
-export function createRecorder(store: RecorderStore) {
+export function createRecorder(store: RecorderStore): OnReading {
   let cleanedUpAt = -Infinity;
   const recordHost = perMinute<keyof ReturnType<typeof hostValues>>(
     async (at, values) => {
@@ -79,8 +83,14 @@ export function createRecorder(store: RecorderStore) {
   >;
   const recordGame = new Map<string, RecordGame>();
 
-  return (overview: AvailableOverview, games: GameServer[]): void => {
+  let trafficSavedAt = -Infinity;
+
+  return (overview, games, traffic): void => {
     const time = Date.parse(overview.collectedAt);
+    if (traffic && time - trafficSavedAt >= MINUTE_MS) {
+      trafficSavedAt = time;
+      store.saveTraffic(traffic).catch(reportFailure);
+    }
     recordHost(time, hostValues(overview));
     for (const { id, cpuPercent, memoryBytes, players } of games) {
       let record = recordGame.get(id);

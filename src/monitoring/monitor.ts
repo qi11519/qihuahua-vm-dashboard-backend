@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { buildBackups, type Backup } from '../backups/backups.js';
 import type { Env } from '../config/env.js';
 import {
   buildGameServers,
@@ -14,12 +15,15 @@ import {
   type Overview,
 } from './overview.js';
 import { parseSnapshot, type Snapshot } from './snapshot.js';
+import type { TrafficCounter } from './traffic.store.js';
 
 export interface Monitor {
   getOverview(): Overview;
   getGameServers(): GameServers;
   /** Empty until the game's log has been read. Private: admin only. */
   getGameLog(gameId: string): Pick<LogBuffer, 'read'>;
+  /** Null while there are no readings. Private: admin only. */
+  getBackups(): Backup[] | null;
   stop(): void;
 }
 
@@ -60,6 +64,21 @@ export function monitorCommand(env: Env): MonitorCommand | undefined {
   }
 }
 
+export type OnReading = (
+  overview: AvailableOverview,
+  games: GameServer[],
+  traffic: TrafficCounter | undefined,
+) => void;
+
+function trafficCounter(
+  { network, uptimeSeconds }: Snapshot,
+  at: Date,
+): TrafficCounter | undefined {
+  if (!network || uptimeSeconds === undefined) return undefined;
+  const bootedAt = new Date(at.getTime() - uptimeSeconds * 1000);
+  return { at, bootedAt, ...network };
+}
+
 /** Hides IP addresses and long account numbers. */
 function hideIdentifiers(line: string): string {
   return line
@@ -69,7 +88,7 @@ function hideIdentifiers(line: string): string {
 
 export function startMonitor(
   command: MonitorCommand | undefined,
-  onReading?: (overview: AvailableOverview, games: GameServer[]) => void,
+  onReading?: OnReading,
 ): Monitor {
   let child: ChildProcess | undefined;
   let retryTimer: NodeJS.Timeout | undefined;
@@ -77,7 +96,12 @@ export function startMonitor(
   let stopped = false;
   let previous: Snapshot | undefined;
   let latest:
-    | { overview: AvailableOverview; games: GameServer[]; receivedAt: number }
+    | {
+        snapshot: Snapshot;
+        overview: AvailableOverview;
+        games: GameServer[];
+        receivedAt: number;
+      }
     | undefined;
 
   const gameLogs = new Map<string, LogBuffer>();
@@ -106,8 +130,8 @@ export function startMonitor(
     const now = new Date();
     const overview = buildOverview(snapshot, previous, now);
     const games = buildGameServers(snapshot, previous);
-    latest = { overview, games, receivedAt: now.getTime() };
-    onReading?.(overview, games);
+    latest = { snapshot, overview, games, receivedAt: now.getTime() };
+    onReading?.(overview, games, trafficCounter(snapshot, now));
     keepGameLogs(snapshot);
     if (!previous) console.log('VM monitor connected.');
     previous = snapshot;
@@ -168,6 +192,10 @@ export function startMonitor(
       return { status: 'available', collectedAt, servers: reading.games };
     },
     getGameLog: gameLog,
+    getBackups() {
+      const reading = fresh();
+      return reading ? buildBackups(reading.snapshot, new Date()) : null;
+    },
     stop() {
       stopped = true;
       clearTimeout(retryTimer);

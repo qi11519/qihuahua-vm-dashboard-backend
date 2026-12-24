@@ -6,6 +6,7 @@ import { captureConsole, createLogBuffer } from './logs/log-buffer.js';
 import { createHistoryStore } from './monitoring/history.store.js';
 import { monitorCommand, startMonitor } from './monitoring/monitor.js';
 import { createRecorder } from './monitoring/recorder.js';
+import { createTrafficStore } from './monitoring/traffic.store.js';
 
 function readSettings(): Env {
   try {
@@ -22,7 +23,11 @@ captureConsole(logs);
 const env = readSettings();
 const pool = createPool(env);
 const history = createHistoryStore(pool);
-const monitor = startMonitor(monitorCommand(env), createRecorder(history));
+const traffic = createTrafficStore(pool);
+const monitor = startMonitor(
+  monitorCommand(env),
+  createRecorder({ ...history, ...traffic }),
+);
 const app = createApp({
   checkDatabase: () => pool.query('SELECT 1'),
   authStore: createAuthStore(pool),
@@ -30,6 +35,7 @@ const app = createApp({
   isProduction: env.NODE_ENV === 'production',
   monitor,
   history,
+  traffic,
   logs,
   logRequest: (line) => console.log(line),
 });

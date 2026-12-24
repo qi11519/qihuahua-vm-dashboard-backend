@@ -6,12 +6,14 @@ import { createAuthRouter } from '../auth/auth.router.js';
 import { isRegisteredGame } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
 import type { Monitor } from '../monitoring/monitor.js';
+import type { TrafficStore } from '../monitoring/traffic.store.js';
 
 export interface AdminRouterOptions {
   authStore: AuthStore;
   appOrigin: string;
   isProduction: boolean;
-  monitor: Pick<Monitor, 'getGameLog'>;
+  monitor: Pick<Monitor, 'getGameLog' | 'getBackups'>;
+  traffic: Pick<TrafficStore, 'getTraffic'>;
   logs: Pick<LogBuffer, 'read'>;
 }
 
@@ -25,6 +27,7 @@ export function createAdminRouter({
   appOrigin,
   isProduction,
   monitor,
+  traffic,
   logs,
 }: AdminRouterOptions): Router {
   const router = Router();
@@ -38,6 +41,13 @@ export function createAdminRouter({
 
   // Everything added below this line requires login.
   router.use(requireAdmin(authStore, isProduction));
+
+  router.get('/overview', async (_req, res) => {
+    res.json({
+      backups: monitor.getBackups(),
+      traffic: await traffic.getTraffic(),
+    });
+  });
 
   router.get('/logs', (req, res) => {
     const query = logQuerySchema.safeParse(req.query);

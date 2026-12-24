@@ -8,6 +8,7 @@ SERVICES="corekeeper postgresql@16-main docker"
 CORES=$(nproc)
 CK_LOG=/opt/servers/corekeeper/server/CoreKeeperServerLog.txt
 CK_WORLDS=/opt/servers/corekeeper/data/worlds
+BACKUP_STATE=/var/lib/dashboard-backup
 ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
 
 # CPU time and memory of one service, without file cache.
@@ -83,6 +84,18 @@ corekeeper_details() {
   if [ "$newest" -gt 0 ]; then echo "world corekeeper $newest"; fi
 }
 
+# Results written by the backup script. Nothing is printed before backups are set up.
+backup_results() {
+  local kind saved size failed
+  [ -d "$BACKUP_STATE" ] || return 0
+  for kind in corekeeper dashboard; do
+    saved=0 size=0 failed=0
+    { read -r saved size <"$BACKUP_STATE/$kind.ok"; } 2>/dev/null
+    { read -r failed <"$BACKUP_STATE/$kind.failed"; } 2>/dev/null
+    echo "backup $kind ${saved:-0} ${size:-0} ${failed:-0}"
+  done
+}
+
 snapshot() {
   local up _ a b c user nice system idle iowait irq softirq steal
   echo "begin"
@@ -132,6 +145,7 @@ snapshot() {
     echo "service $service ${load:-unknown} ${active:-unknown} ${since:-0}"
   done
   corekeeper_details
+  backup_results
   echo "end"
 }
 

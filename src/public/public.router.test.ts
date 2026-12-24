@@ -37,6 +37,7 @@ const app = createApp(
           },
         ],
       }),
+      getBackups: () => null,
       getGameLog: () => createLogBuffer(),
     },
   }),

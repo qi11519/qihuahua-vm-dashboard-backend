@@ -11,6 +11,7 @@ const LOGIN = '/api/admin/auth/login';
 const LOGOUT = '/api/admin/auth/logout';
 const SESSION = '/api/admin/auth/session';
 const LOGS = '/api/admin/logs';
+const OVERVIEW = '/api/admin/overview';
 const GAME_LOGS = '/api/admin/games/corekeeper/logs';
 
 let passwordHash: string;
@@ -212,5 +213,22 @@ describe('private routes', () => {
     const after = await request(app).get(SESSION).set('Cookie', cookie);
     expect(after.status).toBe(401);
     expect(events.at(-1)?.event).toBe('logout');
+  });
+});
+
+describe('admin overview', () => {
+  it('is refused without login', async () => {
+    const response = await request(setup().app).get(OVERVIEW);
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual({ error: 'Login required' });
+  });
+
+  it('shows backups and traffic, or null when unknown', async () => {
+    const { app, login } = setup();
+    const response = await request(app)
+      .get(OVERVIEW)
+      .set('Cookie', cookieFrom(await login()));
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ backups: null, traffic: null });
   });
 });

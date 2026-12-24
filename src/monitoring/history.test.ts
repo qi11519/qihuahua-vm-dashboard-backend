@@ -34,9 +34,16 @@ function setup(save: HistoryStore['save'] = async () => undefined) {
     save: vi.fn(save),
     saveGame: vi.fn(async () => undefined),
     deleteExpired: vi.fn(async () => undefined),
+    saveTraffic: vi.fn(async () => undefined),
   };
   const recordAll = createRecorder(store);
-  const record = (overview: AvailableOverview) => recordAll(overview, [game]);
+  const record = (overview: AvailableOverview) =>
+    recordAll(overview, [game], {
+      at: new Date(overview.collectedAt),
+      bootedAt: new Date(0),
+      receivedBytes: 10,
+      sentBytes: 5,
+    });
   return { ...store, record };
 }
 
@@ -72,6 +79,15 @@ describe('recorder', () => {
       memoryBytes: 1000,
       playerCount: 2,
     });
+  });
+
+  it('saves the traffic totals once a minute', () => {
+    const { saveTraffic, record } = setup();
+    record(reading('00:05', 1));
+    record(reading('00:10', 1));
+    expect(saveTraffic).toHaveBeenCalledOnce();
+    record(reading('01:05', 1));
+    expect(saveTraffic).toHaveBeenCalledTimes(2);
   });
 
   it('deletes expired rows about once an hour', async () => {
