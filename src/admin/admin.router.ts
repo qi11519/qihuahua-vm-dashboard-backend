@@ -18,9 +18,10 @@ import {
   gameActions,
   VM_TARGET,
   type ControlAction,
+  type ControlRequest,
   type GameControl,
 } from '../games/control.js';
-import { isRegisteredGame } from '../games/games.js';
+import { isRegisteredGame, otherGamesOn } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
 import type { HistoryStore } from '../monitoring/history.store.js';
 import type { Monitor } from '../monitoring/monitor.js';
@@ -55,7 +56,17 @@ const restoreSchema = z.strictObject({
   confirm: z.literal('RESTORE'),
 });
 
-const actionSchema = z.strictObject({ action: z.enum(gameActions) });
+const actionSchema = z.strictObject({
+  action: z.enum(gameActions),
+  /** Only for starting while another game is on, which is then stopped. */
+  replace: z
+    .strictObject({
+      // The games the admin was shown, so nothing else is ever stopped.
+      games: z.array(z.string().max(32)).min(1).max(10),
+      confirm: z.literal('CONFIRM'),
+    })
+    .optional(),
+});
 
 const announcementSchema = z.strictObject({
   // One line of plain text, without control characters.
@@ -190,7 +201,7 @@ export function createAdminRouter({
     res: Response,
     target: string,
     action: ControlAction,
-    backupId?: string,
+    details: Pick<ControlRequest, 'backupId' | 'stopFirst'> = {},
   ): Promise<void> {
     if (!control.getStatus(target).enabled) {
       res.status(404).json({ error: 'This cannot be controlled here' });
@@ -199,7 +210,7 @@ export function createAdminRouter({
     const accepted = await control.begin({
       action,
       target,
-      ...(backupId && { backupId }),
+      ...details,
       actor: currentSession(res).username,
       ip: req.ip,
       requestId: res.locals.requestId as string,
@@ -277,7 +288,7 @@ export function createAdminRouter({
         res.status(404).json({ error: 'Unknown backup' });
         return;
       }
-      await beginAction(req, res, id, 'restore', backupId);
+      await beginAction(req, res, id, 'restore', { backupId });
     },
   );
 
@@ -300,7 +311,30 @@ export function createAdminRouter({
         res.status(404).json({ error: 'Unknown game server' });
         return;
       }
-      await beginAction(req, res, id, input.data.action);
+      const { action, replace } = input.data;
+      if (action !== 'start') {
+        await beginAction(req, res, id, action);
+        return;
+      }
+      const games = monitor.getGameServers();
+      if (games.status !== 'available') {
+        res.status(503).json({ error: 'It is unknown which game is running' });
+        return;
+      }
+      const stopFirst = otherGamesOn(games.servers, id);
+      const agreed = replace?.games ?? [];
+      if (
+        stopFirst.length !== agreed.length ||
+        !stopFirst.every((game) => agreed.includes(game))
+      ) {
+        res.status(428).json({ error: 'Confirm which game server to stop' });
+        return;
+      }
+      if (!stopFirst.every((game) => control.getStatus(game).enabled)) {
+        res.status(404).json({ error: 'This cannot be controlled here' });
+        return;
+      }
+      await beginAction(req, res, id, action, { stopFirst });
     },
   );
 

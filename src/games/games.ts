@@ -37,6 +37,18 @@ export function isRegisteredGame(id: string): boolean {
   return registeredGames.some((game) => game.id === id);
 }
 
+const offStates: GameState[] = ['stopped', 'failed', 'not-installed'];
+
+/**
+ * Only one game server may be on at a time, to save memory. An unknown state
+ * counts as on, so that two are never started by mistake.
+ */
+export function otherGamesOn(servers: GameServer[], id: string): string[] {
+  return servers
+    .filter((game) => game.id !== id && !offStates.includes(game.state))
+    .map((game) => game.id);
+}
+
 function toIso(seconds: number | undefined): string | null {
   return seconds ? new Date(seconds * 1000).toISOString() : null;
 }

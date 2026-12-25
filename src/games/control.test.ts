@@ -5,6 +5,7 @@ import { hashSessionToken } from '../auth/session.js';
 import { testAppOptions } from '../testing/app-options.js';
 import { createFakeAuthStore } from '../testing/fake-auth-store.js';
 import { createGameControl, type RunCommand } from './control.js';
+import type { GameServer } from './games.js';
 
 const ORIGIN = 'http://localhost:5173';
 const GAME = '/api/admin/games/corekeeper';
@@ -24,7 +25,19 @@ const backup = {
   sizeBytes: 5_100_755,
 };
 
-async function setup(run?: RunCommand) {
+const game = (id: string, state: GameServer['state']): GameServer => ({
+  id,
+  name: id,
+  state,
+  runningSince: null,
+  cpuPercent: null,
+  memoryBytes: null,
+  players: null,
+  lastSavedAt: null,
+});
+
+async function setup(run?: RunCommand, others: GameServer[] = []) {
+  let readable = true;
   const store = {
     begin: vi.fn(async () => '7'),
     finish: vi.fn(async () => undefined),
@@ -40,8 +53,17 @@ async function setup(run?: RunCommand) {
       monitor: {
         ...testAppOptions().monitor,
         getWorldBackups: () => [backup],
+        getGameServers: () =>
+          readable
+            ? {
+                status: 'available',
+                collectedAt: '',
+                maintenance: null,
+                servers: [game('corekeeper', 'stopped'), ...others],
+              }
+            : { status: 'unavailable' },
       },
-      control: createGameControl(run, store),
+      control: createGameControl(run, store, ['corekeeper', 'second']),
     }),
   );
   const get = (path: string) =>
@@ -58,7 +80,8 @@ async function setup(run?: RunCommand) {
       .set('Cookie', `session=${TOKEN}`)
       .set('Origin', ORIGIN)
       .send(body);
-  return { app, store, get, act, restore };
+  const loseReadings = () => (readable = false);
+  return { app, store, get, act, restore, loseReadings };
 }
 
 describe('game server controls', () => {
@@ -104,7 +127,10 @@ describe('game server controls', () => {
 
     const accepted = await restore({ backupId: backup.id, confirm: 'RESTORE' });
     expect(accepted.status).toBe(202);
-    expect(run).toHaveBeenCalledExactlyOnceWith(`restore ${backup.id}`);
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      `restore ${backup.id}`,
+      'corekeeper',
+    );
     expect(store.begin).toHaveBeenCalledWith(
       expect.objectContaining({
         actor: 'owner',
@@ -126,7 +152,7 @@ describe('game server controls', () => {
     expect(response.status).toBe(202);
     expect(response.body.running.action).toBe('restart');
     expect((await act({ action: 'stop' })).status).toBe(409);
-    expect(run).toHaveBeenCalledExactlyOnceWith('restart');
+    expect(run).toHaveBeenCalledExactlyOnceWith('restart', 'corekeeper');
     expect(store.begin).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         actor: 'owner',
@@ -196,7 +222,7 @@ describe('game server controls', () => {
     const response = await reboot().set('Cookie', cookie);
     expect(response.status).toBe(202);
     expect(response.body.running.action).toBe('reboot');
-    expect(run).toHaveBeenCalledExactlyOnceWith('reboot-vm');
+    expect(run).toHaveBeenCalledExactlyOnceWith('reboot-vm', 'vm');
     expect((await act({ action: 'start' })).status).toBe(409);
     expect((await get('/control')).body.running).toBeNull();
 
@@ -234,5 +260,85 @@ describe('game server controls', () => {
     expect((await good.get('/game-id')).body.gameId).toBe('AbC123xyz789');
     const bad = await setup(async () => 'error failed');
     expect((await bad.get('/game-id')).body.gameId).toBeNull();
+  });
+});
+
+describe('one game server at a time', () => {
+  const start = (games?: string[], confirm = 'CONFIRM') => ({
+    action: 'start',
+    ...(games && { replace: { games, confirm } }),
+  });
+
+  it('starts right away when no other game is on', async () => {
+    for (const state of ['stopped', 'failed', 'not-installed'] as const) {
+      const run = vi.fn(async () => 'ok');
+      const { act } = await setup(run, [game('second', state)]);
+      expect((await act(start())).status).toBe(202);
+      expect(run).toHaveBeenCalledExactlyOnceWith('start', 'corekeeper');
+    }
+  });
+
+  it('needs CONFIRM, for exactly the games that are on', async () => {
+    const run = vi.fn(async () => 'ok');
+    for (const state of [
+      'running',
+      'not-joinable',
+      'changing',
+      'unknown',
+    ] as const) {
+      const { act } = await setup(run, [game('second', state)]);
+      expect((await act(start())).status).toBe(428);
+      expect((await act(start(['second'], 'confirm'))).status).toBe(400);
+      expect((await act(start(['third']))).status).toBe(428);
+      expect((await act(start(['second', 'third']))).status).toBe(428);
+    }
+    // The other game stopped after the admin was asked.
+    const { act } = await setup(run, [game('second', 'stopped')]);
+    expect((await act(start(['second']))).status).toBe(428);
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('stops the other game first, and records both', async () => {
+    const run = vi.fn(async () => 'ok');
+    const { act, store, get } = await setup(run, [game('second', 'running')]);
+    const response = await act(start(['second']));
+    expect(response.status).toBe(202);
+    expect(response.body.running.action).toBe('start');
+    await vi.waitFor(() => expect(store.finish).toHaveBeenCalledTimes(2));
+    expect(run.mock.calls).toEqual([
+      ['stop', 'second'],
+      ['start', 'corekeeper'],
+    ]);
+    expect(store.begin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'owner',
+        action: 'stop',
+        target: 'second',
+      }),
+    );
+    expect((await get('/control')).body.last.outcome).toBe('done');
+  });
+
+  it.each([
+    ['error backup', 'backup-failed'],
+    ['error failed', 'failed'],
+  ])('starts nothing when stopping says "%s"', async (answer, outcome) => {
+    const run = vi.fn(async () => answer);
+    const { act, get } = await setup(run, [game('second', 'running')]);
+    await act(start(['second']));
+    await vi.waitFor(async () =>
+      expect((await get('/control')).body.last?.outcome).toBe(outcome),
+    );
+    expect(run).toHaveBeenCalledExactlyOnceWith('stop', 'second');
+  });
+
+  it('starts nothing when the other game cannot be controlled or seen', async () => {
+    const run = vi.fn(async () => 'ok');
+    const third = await setup(run, [game('third', 'running')]);
+    expect((await third.act(start(['third']))).status).toBe(404);
+    const blind = await setup(run);
+    blind.loseReadings();
+    expect((await blind.act(start())).status).toBe(503);
+    expect(run).not.toHaveBeenCalled();
   });
 });
