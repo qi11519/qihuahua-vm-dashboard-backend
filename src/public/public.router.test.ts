@@ -76,10 +76,88 @@ describe('visitors', () => {
     ['/api/public/history?range=1y', 400],
     ['/api/public/games/corekeeper/history', 400],
     ['/api/public/games/other/history?range=1h', 404],
+    ['/api/public/games/other/outages', 404],
+    ['/api/public/games/vm/outages', 404],
+    ['/api/public/outages', 404],
     ['/api/public/logs', 404],
     ['/api/public/games/corekeeper/logs', 404],
   ])('get an error for %s', async (path, status) => {
     expect((await request(app).get(path)).status).toBe(status);
+  });
+
+  it('see when a game was down, but only a planned reason', async () => {
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+    const response = await request(
+      createApp(
+        testAppOptions({
+          outages: {
+            getOutages: async () => ({
+              recordedSince: ago(60),
+              outages: [
+                {
+                  target: 'corekeeper',
+                  startedAt: ago(1),
+                  endedAt: null,
+                  cause: 'crash',
+                },
+                {
+                  target: 'vm',
+                  startedAt: ago(2),
+                  endedAt: ago(1.9),
+                  cause: 'admin',
+                },
+                {
+                  target: 'backend',
+                  startedAt: ago(2),
+                  endedAt: ago(1.9),
+                  cause: 'vm',
+                },
+                {
+                  target: 'website',
+                  startedAt: ago(2),
+                  endedAt: ago(1.9),
+                  cause: 'unknown',
+                },
+                {
+                  target: 'corekeeper',
+                  startedAt: ago(3),
+                  endedAt: ago(2.9),
+                  cause: 'admin',
+                },
+                {
+                  target: 'corekeeper',
+                  startedAt: ago(4),
+                  endedAt: ago(3.9),
+                  cause: 'maintenance',
+                },
+                {
+                  target: 'corekeeper',
+                  startedAt: ago(31),
+                  endedAt: ago(30.9),
+                  cause: 'updates',
+                },
+              ],
+            }),
+          },
+        }),
+      ),
+    ).get('/api/public/games/corekeeper/outages');
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({
+      outages: [
+        { startedAt: expect.any(String), endedAt: null, planned: false },
+        {
+          startedAt: expect.any(String),
+          endedAt: expect.any(String),
+          planned: false,
+        },
+        {
+          startedAt: expect.any(String),
+          endedAt: expect.any(String),
+          planned: true,
+        },
+      ],
+    });
   });
 
   it('cannot change anything', async () => {

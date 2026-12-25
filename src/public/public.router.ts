@@ -13,13 +13,16 @@ import {
 } from '../monitoring/history.store.js';
 import type { Monitor } from '../monitoring/monitor.js';
 import type { Overview } from '../monitoring/overview.js';
+import type { Outage, OutageStore } from '../outages/outage.store.js';
 
 export interface PublicRouterOptions {
   monitor: Pick<Monitor, 'getOverview' | 'getGameServers'>;
   history: Pick<HistoryStore, 'getHistory' | 'getGameHistory'>;
+  outages: Pick<OutageStore, 'getOutages'>;
 }
 
 const rangeSchema = z.enum(Object.keys(historyRanges) as HistoryRange[]);
+const PUBLIC_OUTAGE_MS = 30 * 86_400_000;
 const RANGE_ERROR = { error: 'Choose a range of 1h, 24h or 7d' };
 
 /*
@@ -88,9 +91,15 @@ function publicGames(games: GameServers) {
   };
 }
 
+/** Visitors learn that maintenance was planned, but no other reason. */
+function publicOutage({ startedAt, endedAt, cause }: Outage) {
+  return { startedAt, endedAt, planned: cause === 'maintenance' };
+}
+
 export function createPublicRouter({
   monitor,
   history,
+  outages,
 }: PublicRouterOptions): Router {
   const router = Router();
 
@@ -137,6 +146,25 @@ export function createPublicRouter({
       return;
     }
     res.json(await history.getGameHistory(id, range.data));
+  });
+
+  router.get('/games/:id/outages', async (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    const since = Date.now() - PUBLIC_OUTAGE_MS;
+    const recorded = await outages.getOutages();
+    res.json({
+      // Newest first. Only this game: other downtime stays private.
+      outages: recorded.outages
+        .filter(
+          ({ target, startedAt, endedAt }) =>
+            target === id && (!endedAt || startedAt.getTime() >= since),
+        )
+        .map(publicOutage),
+    });
   });
 
   return router;
