@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import type {
+  Announcement,
+  AnnouncementStore,
+} from '../announcements/announcement.store.js';
 import {
   isRegisteredGame,
   type GameServer,
@@ -19,6 +23,7 @@ export interface PublicRouterOptions {
   monitor: Pick<Monitor, 'getOverview' | 'getGameServers'>;
   history: Pick<HistoryStore, 'getHistory' | 'getGameHistory'>;
   outages: Pick<OutageStore, 'getOutages'>;
+  announcements: Pick<AnnouncementStore, 'get'>;
 }
 
 const rangeSchema = z.enum(Object.keys(historyRanges) as HistoryRange[]);
@@ -96,10 +101,20 @@ function publicOutage({ startedAt, endedAt, cause }: Outage) {
   return { startedAt, endedAt, planned: cause === 'maintenance' };
 }
 
+function publicAnnouncement({
+  message,
+  style,
+  postedAt,
+  expiresAt,
+}: Announcement) {
+  return { message, style, postedAt, expiresAt };
+}
+
 export function createPublicRouter({
   monitor,
   history,
   outages,
+  announcements,
 }: PublicRouterOptions): Router {
   const router = Router();
 
@@ -119,6 +134,13 @@ export function createPublicRouter({
 
   router.get('/overview', (_req, res) => {
     res.json(publicOverview(monitor.getOverview()));
+  });
+
+  router.get('/announcement', async (_req, res) => {
+    const announcement = await announcements.get();
+    res.json({
+      announcement: announcement && publicAnnouncement(announcement),
+    });
   });
 
   router.get('/history', async (req, res) => {

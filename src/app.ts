@@ -21,6 +21,8 @@ export interface AppDependencies {
   monitor: AdminRouterOptions['monitor'] & PublicRouterOptions['monitor'];
   history: AdminRouterOptions['history'] & PublicRouterOptions['history'];
   outages: AdminRouterOptions['outages'];
+  announcements: AdminRouterOptions['announcements'] &
+    PublicRouterOptions['announcements'];
   traffic: AdminRouterOptions['traffic'];
   logs: AdminRouterOptions['logs'];
   control: AdminRouterOptions['control'];

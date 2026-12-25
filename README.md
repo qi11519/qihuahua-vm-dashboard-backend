@@ -15,6 +15,7 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 - **Service details:** memory, file cache and CPU of each service, and how a game server's memory grew since it started, for the administrator.
 - **VM reboot:** the administrator can reboot the server. The world is backed up and the game stopped first.
 - **Maintenance notice:** shows when software updates are planned or running for the game servers.
+- **Announcements:** the administrator can post one short message that every visitor sees, until a chosen time or until it is removed.
 - **Visitor access:** anyone can see the server overview, history and game servers. Everything else needs the admin login.
 - **Backup status and monthly traffic:** when each backup last succeeded and how much of the hosting plan's traffic is used, for the administrator.
 - **World backups:** the administrator can see when each game world backup was made and restore one. The current world is backed up first, and comes back by itself if the restored one does not load.

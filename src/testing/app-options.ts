@@ -37,6 +37,11 @@ export function testAppOptions(
     outages: {
       getOutages: async () => ({ recordedSince: null, outages: [] }),
     },
+    announcements: {
+      get: async () => null,
+      post: async () => undefined,
+      remove: async () => undefined,
+    },
     traffic: { getTraffic: async () => null },
     logs: { read: () => ({ instance: 'test', entries: [] }) },
     control: createGameControl(undefined, {

@@ -1,6 +1,11 @@
 import express, { Router, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
+import {
+  announcementStyles,
+  type AnnouncementStore,
+  type Author,
+} from '../announcements/announcement.store.js';
 import type { AuthStore } from '../auth/auth.store.js';
 import {
   currentSession,
@@ -37,6 +42,7 @@ export interface AdminRouterOptions {
   >;
   history: Pick<HistoryStore, 'getStartMemory'>;
   outages: Pick<OutageStore, 'getOutages'>;
+  announcements: Pick<AnnouncementStore, 'post' | 'remove'>;
   traffic: Pick<TrafficStore, 'getTraffic'>;
   logs: Pick<LogBuffer, 'read'>;
   control: GameControl;
@@ -51,6 +57,26 @@ const restoreSchema = z.strictObject({
 
 const actionSchema = z.strictObject({ action: z.enum(gameActions) });
 
+const announcementSchema = z.strictObject({
+  // One line of plain text, without control characters.
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .regex(/^\P{Cc}*$/u),
+  style: z.enum(announcementStyles),
+  hours: z.union([1, 6, 24, 168].map((hours) => z.literal(hours))).nullable(),
+});
+
+function author(req: Request, res: Response): Author {
+  return {
+    actor: currentSession(res).username,
+    ip: req.ip,
+    requestId: res.locals.requestId as string,
+  };
+}
+
 const logQuerySchema = z.object({
   instance: z.string().max(64).optional(),
   after: z.coerce.number().int().min(0).default(0),
@@ -63,6 +89,7 @@ export function createAdminRouter({
   monitor,
   history,
   outages,
+  announcements,
   traffic,
   logs,
   control,
@@ -183,6 +210,28 @@ export function createAdminRouter({
     }
     res.status(202).json(control.getStatus(target));
   }
+
+  router.put(
+    '/announcement',
+    limitActions,
+    express.json({ limit: '2kb' }),
+    async (req, res) => {
+      const input = announcementSchema.safeParse(req.body);
+      if (!input.success) {
+        res
+          .status(400)
+          .json({ error: 'Write a message of 1 to 200 characters' });
+        return;
+      }
+      await announcements.post(input.data, author(req, res));
+      res.status(204).end();
+    },
+  );
+
+  router.delete('/announcement', limitActions, async (req, res) => {
+    await announcements.remove(author(req, res));
+    res.status(204).end();
+  });
 
   router.get('/vm/control', (_req, res) => {
     res.json(control.getStatus(VM_TARGET));

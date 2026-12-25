@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { createAnnouncementStore } from './announcements/announcement.store.js';
 import { createApp } from './app.js';
 import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
@@ -54,6 +55,7 @@ const app = createApp({
   monitor,
   history,
   outages,
+  announcements: createAnnouncementStore(pool),
   traffic,
   logs,
   control: createGameControl(sshControl(env), createActionStore(pool)),
