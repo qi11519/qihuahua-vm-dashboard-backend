@@ -10,10 +10,16 @@ import {
 } from '../games/games.js';
 import { createLogBuffer, type LogBuffer } from '../logs/log-buffer.js';
 import {
+  buildMaintenance,
+  buildUpdates,
+  type Updates,
+} from '../maintenance/maintenance.js';
+import {
   buildOverview,
   type AvailableOverview,
   type Overview,
 } from './overview.js';
+import { buildResources, type ResourceUse } from './resources.js';
 import { parseSnapshot, type Snapshot } from './snapshot.js';
 import type { TrafficCounter } from './traffic.store.js';
 
@@ -24,6 +30,10 @@ export interface Monitor {
   getGameLog(gameId: string): Pick<LogBuffer, 'read'>;
   /** Null while there are no readings. Private: admin only. */
   getBackups(): Backup[] | null;
+  /** What each service uses. Null while there are no readings. Admin only. */
+  getResources(): ResourceUse[] | null;
+  /** Null without readings, or before maintenance is set up. Admin only. */
+  getUpdates(): Updates | null;
   stop(): void;
 }
 
@@ -68,6 +78,7 @@ export type OnReading = (
   overview: AvailableOverview,
   games: GameServer[],
   traffic: TrafficCounter | undefined,
+  snapshot: Snapshot,
 ) => void;
 
 function trafficCounter(
@@ -100,6 +111,7 @@ export function startMonitor(
         snapshot: Snapshot;
         overview: AvailableOverview;
         games: GameServer[];
+        resources: ResourceUse[];
         receivedAt: number;
       }
     | undefined;
@@ -130,8 +142,15 @@ export function startMonitor(
     const now = new Date();
     const overview = buildOverview(snapshot, previous, now);
     const games = buildGameServers(snapshot, previous);
-    latest = { snapshot, overview, games, receivedAt: now.getTime() };
-    onReading?.(overview, games, trafficCounter(snapshot, now));
+    const resources = buildResources(snapshot, previous);
+    latest = {
+      snapshot,
+      overview,
+      games,
+      resources,
+      receivedAt: now.getTime(),
+    };
+    onReading?.(overview, games, trafficCounter(snapshot, now), snapshot);
     keepGameLogs(snapshot);
     if (!previous) console.log('VM monitor connected.');
     previous = snapshot;
@@ -189,12 +208,22 @@ export function startMonitor(
       const reading = fresh();
       if (!reading) return { status: 'unavailable' };
       const { collectedAt } = reading.overview;
-      return { status: 'available', collectedAt, servers: reading.games };
+      return {
+        status: 'available',
+        collectedAt,
+        maintenance: buildMaintenance(reading.snapshot, new Date()),
+        servers: reading.games,
+      };
     },
     getGameLog: gameLog,
     getBackups() {
       const reading = fresh();
       return reading ? buildBackups(reading.snapshot, new Date()) : null;
+    },
+    getResources: () => fresh()?.resources ?? null,
+    getUpdates() {
+      const reading = fresh();
+      return reading ? buildUpdates(reading.snapshot, new Date()) : null;
     },
     stop() {
       stopped = true;

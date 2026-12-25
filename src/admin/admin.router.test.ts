@@ -229,6 +229,30 @@ describe('admin overview', () => {
       .get(OVERVIEW)
       .set('Cookie', cookieFrom(await login()));
     expect(response.status).toBe(200);
-    expect(response.body).toEqual({ backups: null, traffic: null });
+    expect(response.body).toEqual({
+      backups: null,
+      traffic: null,
+      updates: null,
+    });
+  });
+});
+
+describe('private details', () => {
+  it('need the admin login', async () => {
+    const { app, login } = setup();
+    const cookie = cookieFrom(await login());
+    for (const path of [
+      '/api/admin/resources',
+      '/api/admin/outages',
+      '/api/admin/games/corekeeper/memory',
+    ]) {
+      expect((await request(app).get(path)).status).toBe(401);
+      const response = await request(app).get(path).set('Cookie', cookie);
+      expect(response.status).toBe(200);
+    }
+    const unknown = await request(app)
+      .get('/api/admin/games/other/memory')
+      .set('Cookie', cookie);
+    expect(unknown.status).toBe(404);
   });
 });

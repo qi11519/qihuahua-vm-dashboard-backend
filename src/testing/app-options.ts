@@ -25,10 +25,16 @@ export function testAppOptions(
       getGameServers: () => ({ status: 'unavailable' }),
       getGameLog: () => createLogBuffer(),
       getBackups: () => null,
+      getResources: () => null,
+      getUpdates: () => null,
     },
     history: {
+      getStartMemory: async () => null,
       getHistory: async () => emptyHistory,
       getGameHistory: async () => emptyHistory,
+    },
+    outages: {
+      getOutages: async () => ({ recordedSince: null, outages: [] }),
     },
     traffic: { getTraffic: async () => null },
     logs: { read: () => ({ instance: 'test', entries: [] }) },

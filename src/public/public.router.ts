@@ -80,6 +80,10 @@ function publicGames(games: GameServers) {
   return {
     status: games.status,
     collectedAt: games.collectedAt,
+    maintenance: games.maintenance && {
+      state: games.maintenance.state,
+      at: games.maintenance.at,
+    },
     servers: games.servers.map(publicGame),
   };
 }

@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
@@ -10,6 +12,8 @@ import { createHistoryStore } from './monitoring/history.store.js';
 import { monitorCommand, startMonitor } from './monitoring/monitor.js';
 import { createRecorder } from './monitoring/recorder.js';
 import { createTrafficStore } from './monitoring/traffic.store.js';
+import { createOutageStore } from './outages/outage.store.js';
+import { startOutageTracker } from './outages/tracker.js';
 
 function readSettings(): Env {
   try {
@@ -20,6 +24,7 @@ function readSettings(): Env {
   }
 }
 
+const startedAt = new Date();
 const logs = createLogBuffer();
 captureConsole(logs);
 
@@ -27,9 +32,19 @@ const env = readSettings();
 const pool = createPool(env);
 const history = createHistoryStore(pool);
 const traffic = createTrafficStore(pool);
+const outages = createOutageStore(pool);
+const tracker = startOutageTracker(outages, {
+  startedAt,
+  // The time this file was built, so it differs for every release.
+  build: statSync(fileURLToPath(import.meta.url)).mtime.toISOString(),
+});
+const record = createRecorder({ ...history, ...traffic });
 const monitor = startMonitor(
   monitorCommand(env),
-  createRecorder({ ...history, ...traffic }),
+  (overview, games, counter, snapshot) => {
+    record(overview, games, counter, snapshot);
+    tracker.onReading(snapshot);
+  },
 );
 const app = createApp({
   checkDatabase: () => pool.query('SELECT 1'),
@@ -38,6 +53,7 @@ const app = createApp({
   isProduction: env.NODE_ENV === 'production',
   monitor,
   history,
+  outages,
   traffic,
   logs,
   control: createGameControl(sshControl(env), createActionStore(pool)),
@@ -56,7 +72,10 @@ const server = app.listen(env.PORT, env.HOST, (error) => {
 function shutDown(): void {
   monitor.stop();
   server.close(() => {
-    void pool.end().finally(() => process.exit(0));
+    void tracker
+      .stop()
+      .then(() => pool.end())
+      .finally(() => process.exit(0));
   });
 }
 

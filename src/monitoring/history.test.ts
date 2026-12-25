@@ -3,6 +3,7 @@ import type { GameServer } from '../games/games.js';
 import type { HistoryStore } from './history.store.js';
 import type { AvailableOverview } from './overview.js';
 import { createRecorder } from './recorder.js';
+import { parseSnapshot } from './snapshot.js';
 
 function reading(time: string, cpu: number | null): AvailableOverview {
   return {
@@ -38,12 +39,17 @@ function setup(save: HistoryStore['save'] = async () => undefined) {
   };
   const recordAll = createRecorder(store);
   const record = (overview: AvailableOverview) =>
-    recordAll(overview, [game], {
-      at: new Date(overview.collectedAt),
-      bootedAt: new Date(0),
-      receivedBytes: 10,
-      sentBytes: 5,
-    });
+    recordAll(
+      overview,
+      [game],
+      {
+        at: new Date(overview.collectedAt),
+        bootedAt: new Date(0),
+        receivedBytes: 10,
+        sentBytes: 5,
+      },
+      parseSnapshot([]),
+    );
   return { ...store, record };
 }
 

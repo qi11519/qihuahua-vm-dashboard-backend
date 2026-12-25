@@ -1,3 +1,4 @@
+import type { Maintenance } from '../maintenance/maintenance.js';
 import { toState, type ServiceState } from '../monitoring/service-state.js';
 import type { Snapshot } from '../monitoring/snapshot.js';
 
@@ -15,7 +16,13 @@ export interface GameServer {
 }
 
 export type GameServers =
-  | { status: 'available'; collectedAt: string; servers: GameServer[] }
+  | {
+      status: 'available';
+      collectedAt: string;
+      /** Applies to every game server. Null when nothing is planned. */
+      maintenance: Maintenance | null;
+      servers: GameServer[];
+    }
   | { status: 'unavailable' };
 
 /** Only games listed here are ever shown. */

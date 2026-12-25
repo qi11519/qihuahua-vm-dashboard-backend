@@ -4,11 +4,15 @@
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 exec </dev/null
 
-SERVICES="corekeeper postgresql@16-main docker"
+SERVICES="corekeeper postgresql@16-main docker nginx"
 CORES=$(nproc)
 CK_LOG=/opt/servers/corekeeper/server/CoreKeeperServerLog.txt
 CK_WORLDS=/opt/servers/corekeeper/data/worlds
 BACKUP_STATE=/var/lib/dashboard-backup
+MAINTENANCE_STATE=/var/lib/dashboard-maintenance
+MAINTENANCE_RUN=/run/dashboard-maintenance
+APT_LOG=/var/log/apt/history.log
+apt_log_seen='' update_runs=''
 ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
 
 # CPU time and memory of one service, without file cache.
@@ -96,6 +100,70 @@ backup_results() {
   done
 }
 
+# Waiting updates and the 6:00am maintenance. Nothing is printed before it is set up.
+maintenance_details() {
+  local waiting checked reboot=0 since started finished outcome
+  [ -d "$MAINTENANCE_STATE" ] || return 0
+  if [ -e /run/reboot-required ]; then reboot=1; fi
+  if { read -r waiting checked <"$MAINTENANCE_STATE/updates"; } 2>/dev/null; then
+    echo "updates $waiting $checked $reboot"
+  fi
+  if { read -r since <"$MAINTENANCE_RUN/running"; } 2>/dev/null; then echo "maintenance $since"; fi
+  if { read -r started finished outcome <"$MAINTENANCE_STATE/last"; } 2>/dev/null; then
+    echo "maintenance-last $started $finished $outcome"
+  fi
+}
+
+# When software was last updated: start and end times only, read again only on change.
+recent_update_runs() {
+  local seen
+  [ -r "$APT_LOG" ] && seen=$(stat -c '%i %s %Y' "$APT_LOG") || return 0
+  if [ "$seen" != "$apt_log_seen" ]; then
+    update_runs=$(awk '
+      /^Start-Date: / { if (open) print "now"; print $2, $3; open = 1 }
+      /^End-Date: / { if (open) print $2, $3; open = 0 }
+      END { if (open) print "now" }
+    ' "$APT_LOG" | tail -n 40 | date -f - +%s | paste -d ' ' - - | sed 's/^/update-run /')
+    apt_log_seen=$seen
+  fi
+  if [ -n "$update_runs" ]; then echo "$update_runs"; fi
+}
+
+# CPU time, memory and file cache of every service, container and login session.
+resource_details() {
+  local group=/sys/fs/cgroup cpu memory cache unit file pid
+  while read -r cpu memory cache unit; do
+    if [[ $unit == docker-*.scope ]]; then
+      # Recognises the dashboard's own container by what it runs.
+      while read -r pid; do
+        if [[ $(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline") == *"node dist/server.js"* ]]; then
+          unit=dashboard-backend
+          break
+        fi
+      done 2>/dev/null <"$group/system.slice/$unit/cgroup.procs"
+    fi
+    echo "resource $cpu $memory $cache $unit"
+  done < <(grep -HsE '^(usage_usec|anon|file|shmem) ' \
+    "$group"/system.slice/{*.service,docker-*.scope,*.slice/*.service}/{cpu,memory}.stat \
+    "$group"/user.slice/{cpu,memory}.stat | awk '
+      {
+        unit = $1; key = $1
+        sub(/\/(cpu|memory)\.stat:[a-z_]+$/, "", unit)
+        sub(/^.*\//, "", unit)
+        sub(/^.*:/, "", key)
+        value[unit, key] = $2
+        seen[unit] = 1
+      }
+      END {
+        for (unit in seen) {
+          if ((unit, "usage_usec") in value && (unit, "anon") in value) {
+            shared = value[unit, "shmem"]
+            printf "%.0f %.0f %.0f %s\n", value[unit, "usage_usec"], value[unit, "anon"] + shared, value[unit, "file"] - shared, unit
+          }
+        }
+      }')
+}
+
 snapshot() {
   local up _ a b c user nice system idle iowait irq softirq steal
   echo "begin"
@@ -132,20 +200,26 @@ snapshot() {
     echo "network $(<"/sys/class/net/$nic/statistics/rx_bytes") $(<"/sys/class/net/$nic/statistics/tx_bytes")"
   fi
 
-  local service load active since
+  local service load active since stopped restarts
   for service in $SERVICES; do
-    load='' active='' since=''
+    load='' active='' since='' stopped='' restarts=''
     while IFS='=' read -r key value; do
       case $key in
         LoadState) load=$value ;;
         ActiveState) active=$value ;;
         ActiveEnterTimestamp) since=${value#@} ;;
+        ActiveExitTimestamp) stopped=${value#@} ;;
+        NRestarts) restarts=$value ;;
       esac
-    done < <(systemctl show "$service" --timestamp=unix -p LoadState,ActiveState,ActiveEnterTimestamp)
-    echo "service $service ${load:-unknown} ${active:-unknown} ${since:-0}"
+    done < <(systemctl show "$service" --timestamp=unix \
+      -p LoadState,ActiveState,ActiveEnterTimestamp,ActiveExitTimestamp,NRestarts)
+    echo "service $service ${load:-unknown} ${active:-unknown} ${since:-0} ${stopped:-0} ${restarts:-0}"
   done
   corekeeper_details
   backup_results
+  maintenance_details
+  recent_update_runs
+  resource_details
   echo "end"
 }
 

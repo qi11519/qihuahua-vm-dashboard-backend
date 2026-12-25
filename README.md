@@ -10,6 +10,9 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 - **History:** CPU, memory, disk and network readings for the past 7 days.
 - **Game servers:** status, players online, CPU, memory and history for each game server.
 - **Game server controls:** the administrator can start, stop and restart a game server and see its game ID. The world is backed up before every stop, and each action is recorded.
+- **Restart and downtime history:** when the server, website, backend and game server were down over the past 90 days, and why when known, for the administrator.
+- **Service details:** memory, file cache and CPU of each service, and how a game server's memory grew since it started, for the administrator.
+- **Maintenance notice:** shows when software updates are planned or running for the game servers.
 - **Visitor access:** anyone can see the server overview, history and game servers. Everything else needs the admin login.
 - **Backup status and monthly traffic:** when each backup last succeeded and how much of the hosting plan's traffic is used, for the administrator.
 - **Deployments:** progress and recent results of the frontend's and backend's releases, for the administrator.

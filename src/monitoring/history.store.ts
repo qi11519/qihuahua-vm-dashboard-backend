@@ -37,6 +37,11 @@ export interface HistoryStore {
   save(sample: MetricSample): Promise<void>;
   saveGame(gameId: string, sample: GameSample): Promise<void>;
   deleteExpired(): Promise<void>;
+  /**
+   * The game's average memory soon after it started, to compare with now.
+   * Null in the first 40 minutes, and once that time is over 7 days ago.
+   */
+  getStartMemory(gameId: string, startedAt: Date): Promise<number | null>;
   getHistory(range: HistoryRange): Promise<History<MetricSample>>;
   getGameHistory(
     gameId: string,
@@ -96,6 +101,20 @@ export function createHistoryStore(pool: Pool): HistoryStore {
           `DELETE FROM ${table} WHERE collected_at < now() - interval '7 days'`,
         );
       }
+      await pool.query(
+        "DELETE FROM outage WHERE started_at < now() - interval '90 days'",
+      );
+    },
+
+    async getStartMemory(gameId, startedAt) {
+      const { rows } = await pool.query<{ bytes: number | null }>(
+        `SELECT avg(memory_bytes)::float8 AS bytes FROM game_sample
+         WHERE game_id = $1 AND now() >= $2::timestamptz + interval '40 minutes'
+           AND collected_at BETWEEN $2::timestamptz + interval '10 minutes'
+             AND $2::timestamptz + interval '40 minutes'`,
+        [gameId, startedAt],
+      );
+      return rows[0]?.bytes ?? null;
     },
 
     async getHistory(range) {

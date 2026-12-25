@@ -1,3 +1,8 @@
+import {
+  maintenanceOutcomes,
+  type MaintenanceOutcome,
+} from '../maintenance/maintenance.js';
+
 /** One reading from server/vm-monitor.sh. Missing values stay undefined. */
 export interface Snapshot {
   uptimeSeconds?: number;
@@ -14,6 +19,32 @@ export interface Snapshot {
   games: Record<string, GameReading>;
   /** Backup results, by backup name. */
   backups: Record<string, BackupReading>;
+  /** Missing before the maintenance is set up. */
+  updates?: {
+    waiting: number;
+    checkedAtSeconds: number;
+    rebootRequired: boolean;
+  };
+  maintenance: {
+    runningSinceSeconds?: number;
+    last?: TimeSpan & { outcome: MaintenanceOutcome };
+  };
+  /** When software was recently updated on the VM. */
+  updateRuns: TimeSpan[];
+  /** What each service uses, by unit name. */
+  resources: Record<string, ResourceReading>;
+}
+
+export interface TimeSpan {
+  startedAtSeconds: number;
+  finishedAtSeconds: number;
+}
+
+export interface ResourceReading {
+  /** CPU time used since it started. */
+  cpuMicroseconds: number;
+  memoryBytes: number;
+  cacheBytes: number;
 }
 
 /** Zero means it has not happened yet. */
@@ -42,6 +73,10 @@ export interface ServiceReading {
   load: string;
   active: string;
   sinceSeconds: number;
+  /** When it last stopped running, or 0 if it has not since the VM started. */
+  stoppedSeconds: number;
+  /** How often the VM restarted it by itself after it ended unexpectedly. */
+  restarts: number;
 }
 
 function readNumbers(values: string[], count: number): number[] | undefined {
@@ -83,7 +118,14 @@ function readGameLine(line: string, games: Snapshot['games']): void {
 }
 
 export function parseSnapshot(lines: string[]): Snapshot {
-  const snapshot: Snapshot = { services: [], games: {}, backups: {} };
+  const snapshot: Snapshot = {
+    services: [],
+    games: {},
+    backups: {},
+    maintenance: {},
+    updateRuns: [],
+    resources: {},
+  };
 
   for (const line of lines) {
     if (/^(usage|players|player|world|log|log-start) /.test(line)) {
@@ -93,10 +135,16 @@ export function parseSnapshot(lines: string[]): Snapshot {
     const [name, ...values] = line.trim().split(/\s+/);
 
     if (name === 'service') {
-      const [unit, load, active, since] = values;
+      const [unit, load, active, since, stopped, restarts] = values;
       if (unit && load && active) {
-        const sinceSeconds = Number(since) || 0;
-        snapshot.services.push({ unit, load, active, sinceSeconds });
+        snapshot.services.push({
+          unit,
+          load,
+          active,
+          sinceSeconds: Number(since) || 0,
+          stoppedSeconds: Number(stopped) || 0,
+          restarts: Number(restarts) || 0,
+        });
       }
       continue;
     }
@@ -110,6 +158,48 @@ export function parseSnapshot(lines: string[]): Snapshot {
         sizeBytes: size ?? 0,
         failedAtSeconds: failed ?? 0,
       };
+      continue;
+    }
+
+    if (name === 'resource') {
+      const [cpu, memory, cache] = readNumbers(values.slice(0, 3), 3) ?? [];
+      const unit = values[3];
+      if (!unit || cpu === undefined) continue;
+      snapshot.resources[unit] = {
+        cpuMicroseconds: cpu,
+        memoryBytes: memory ?? 0,
+        cacheBytes: cache ?? 0,
+      };
+      continue;
+    }
+
+    if (name === 'updates') {
+      const [waiting, checked, reboot] = readNumbers(values, 3) ?? [];
+      if (waiting === undefined || checked === undefined) continue;
+      snapshot.updates = {
+        waiting,
+        checkedAtSeconds: checked,
+        rebootRequired: reboot === 1,
+      };
+      continue;
+    }
+
+    if (name === 'maintenance') {
+      const [since] = readNumbers(values, 1) ?? [];
+      if (since) snapshot.maintenance.runningSinceSeconds = since;
+      continue;
+    }
+
+    if (name === 'maintenance-last' || name === 'update-run') {
+      const [started, finished] = readNumbers(values.slice(0, 2), 2) ?? [];
+      if (started === undefined || finished === undefined) continue;
+      const span = { startedAtSeconds: started, finishedAtSeconds: finished };
+      if (name === 'update-run') {
+        snapshot.updateRuns.push(span);
+        continue;
+      }
+      const outcome = maintenanceOutcomes.find((item) => item === values[2]);
+      if (outcome) snapshot.maintenance.last = { ...span, outcome };
       continue;
     }
 

@@ -23,6 +23,11 @@ const app = createApp(
       getGameServers: () => ({
         status: 'available',
         collectedAt: '2026-12-24T10:00:00.000Z',
+        maintenance: {
+          state: 'planned',
+          at: '2026-12-24T22:00:00.000Z',
+          privateValue: 'do-not-show',
+        },
         servers: [
           {
             id: 'corekeeper',
@@ -38,6 +43,8 @@ const app = createApp(
         ],
       }),
       getBackups: () => null,
+      getResources: () => null,
+      getUpdates: () => null,
       getGameLog: () => createLogBuffer(),
     },
   }),
@@ -53,6 +60,11 @@ describe('visitors', () => {
     const response = await request(app).get(path);
     expect(response.status).toBe(200);
     expect(response.text).not.toContain('do-not-show');
+  });
+
+  it('see planned maintenance', async () => {
+    const response = await request(app).get('/api/public/games');
+    expect(response.body.maintenance.state).toBe('planned');
   });
 
   it('see player names, as the owner chose', async () => {
