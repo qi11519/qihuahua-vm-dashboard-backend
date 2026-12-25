@@ -1,4 +1,4 @@
-import express, { Router, type Request } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { AuthStore } from '../auth/auth.store.js';
@@ -9,7 +9,12 @@ import {
 } from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
 import type { DeploymentReader } from '../deployments/deployments.js';
-import { gameActions, type GameControl } from '../games/control.js';
+import {
+  gameActions,
+  VM_TARGET,
+  type ControlAction,
+  type GameControl,
+} from '../games/control.js';
 import { isRegisteredGame } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
 import type { HistoryStore } from '../monitoring/history.store.js';
@@ -138,8 +143,53 @@ export function createAdminRouter({
     });
   });
 
+  const limitActions = rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: 'draft-8',
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Try again in a minute.' },
+  });
+
+  async function beginAction(
+    req: Request<{ id: string }> | Request,
+    res: Response,
+    target: string,
+    action: ControlAction,
+  ): Promise<void> {
+    if (!control.getStatus(target).enabled) {
+      res.status(404).json({ error: 'This cannot be controlled here' });
+      return;
+    }
+    const accepted = await control.begin({
+      action,
+      target,
+      actor: currentSession(res).username,
+      ip: req.ip,
+      requestId: res.locals.requestId as string,
+    });
+    if (!accepted) {
+      res.status(409).json({ error: 'Another action is still running' });
+      return;
+    }
+    res.status(202).json(control.getStatus(target));
+  }
+
+  router.get('/vm/control', (_req, res) => {
+    res.json(control.getStatus(VM_TARGET));
+  });
+
+  router.post('/vm/reboot', limitActions, async (req, res) => {
+    await beginAction(req, res, VM_TARGET, 'reboot');
+  });
+
   router.get('/games/:id/control', (req, res) => {
-    res.json(control.getStatus(req.params.id));
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    res.json(control.getStatus(id));
   });
 
   router.get('/games/:id/game-id', async (req, res) => {
@@ -148,13 +198,7 @@ export function createAdminRouter({
 
   router.post(
     '/games/:id/actions',
-    rateLimit({
-      windowMs: 60_000,
-      limit: 10,
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      message: { error: 'Too many requests. Try again in a minute.' },
-    }),
+    limitActions,
     express.json({ limit: '1kb' }),
     async (req: Request<{ id: string }>, res) => {
       const { id } = req.params;
@@ -163,22 +207,11 @@ export function createAdminRouter({
         res.status(400).json({ error: 'Choose start, stop or restart' });
         return;
       }
-      if (!control.getStatus(id).enabled) {
-        res.status(404).json({ error: 'This game cannot be controlled here' });
+      if (!isRegisteredGame(id)) {
+        res.status(404).json({ error: 'Unknown game server' });
         return;
       }
-      const accepted = await control.begin({
-        action: input.data.action,
-        target: id,
-        actor: currentSession(res).username,
-        ip: req.ip,
-        requestId: res.locals.requestId as string,
-      });
-      if (!accepted) {
-        res.status(409).json({ error: 'Another action is still running' });
-        return;
-      }
-      res.status(202).json(control.getStatus(id));
+      await beginAction(req, res, id, input.data.action);
     },
   );
 

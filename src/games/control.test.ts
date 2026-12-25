@@ -126,6 +126,48 @@ describe('game server controls', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('reboots the VM only for the admin, and blocks game actions meanwhile', async () => {
+    let answer: (value: string) => void = () => undefined;
+    const run = vi.fn(() => new Promise<string>((done) => (answer = done)));
+    const { app, store, get, act } = await setup(run);
+    const reboot = (origin = ORIGIN) =>
+      request(app).post('/api/admin/vm/reboot').set('Origin', origin);
+    const cookie = `session=${TOKEN}`;
+
+    expect((await reboot()).status).toBe(401);
+    const foreign = await reboot('https://evil.test').set('Cookie', cookie);
+    expect(foreign.status).toBe(403);
+    expect(run).not.toHaveBeenCalled();
+
+    const response = await reboot().set('Cookie', cookie);
+    expect(response.status).toBe(202);
+    expect(response.body.running.action).toBe('reboot');
+    expect(run).toHaveBeenCalledExactlyOnceWith('reboot-vm');
+    expect((await act({ action: 'start' })).status).toBe(409);
+    expect((await get('/control')).body.running).toBeNull();
+
+    answer('error backup');
+    await vi.waitFor(() =>
+      expect(store.finish).toHaveBeenCalledExactlyOnceWith(
+        '7',
+        'backup-failed',
+      ),
+    );
+    expect((await get('/control')).body.last).toBeNull();
+  });
+
+  it('does not treat the VM as a game', async () => {
+    const run = vi.fn(async () => 'ok');
+    const { app } = await setup(run);
+    const response = await request(app)
+      .post('/api/admin/games/vm/actions')
+      .set('Cookie', `session=${TOKEN}`)
+      .set('Origin', ORIGIN)
+      .send({ action: 'restart' });
+    expect(response.status).toBe(404);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('is off without a control connection', async () => {
     const { get, act } = await setup();
     expect((await get('/control')).body.enabled).toBe(false);

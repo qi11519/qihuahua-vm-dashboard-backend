@@ -109,9 +109,15 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
              ) THEN 'vm'
              WHEN cause <> 'maintenance' AND EXISTS (
                SELECT 1 FROM admin_action AS a
-               WHERE a.target = o.target AND a.action IN ('stop', 'restart')
+               WHERE (
+                   (a.target = o.target AND a.action IN ('stop', 'restart'))
+                   OR (a.target = 'vm' AND a.action = 'reboot')
+                 )
                  AND a.requested_at <= o.started_at + interval '5 seconds'
+                 -- The VM goes down shortly after the reboot is accepted.
                  AND coalesce(a.finished_at, a.requested_at + interval '10 minutes')
+                   + CASE WHEN o.target = 'vm' THEN interval '2 minutes'
+                       ELSE interval '0' END
                    >= o.started_at
              ) THEN 'admin'
              ELSE cause

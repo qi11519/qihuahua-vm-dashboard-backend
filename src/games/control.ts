@@ -4,6 +4,8 @@ import type { ActionRequest, ActionStore } from './action.store.js';
 
 export const gameActions = ['start', 'stop', 'restart'] as const;
 export type GameAction = (typeof gameActions)[number];
+/** Reboots the whole VM, after backing up the world and stopping the game. */
+export type ControlAction = GameAction | 'reboot';
 
 /** "unknown" means the connection ended before the VM answered. */
 export type ActionOutcome =
@@ -11,27 +13,29 @@ export type ActionOutcome =
 
 export interface ControlStatus {
   enabled: boolean;
-  running: { action: GameAction; startedAt: string } | null;
+  running: { action: ControlAction; startedAt: string } | null;
   /** The latest finished action since the backend started. */
   last: {
-    action: GameAction;
+    action: ControlAction;
     outcome: ActionOutcome;
     finishedAt: string;
   } | null;
 }
 
 export interface GameControl {
-  getStatus(gameId: string): ControlStatus;
+  /** For a game server, or for the VM itself with VM_TARGET. */
+  getStatus(target: string): ControlStatus;
   /** Null if the VM does not know it. */
   getGameId(gameId: string): Promise<string | null>;
   /** Returns false if another action is still running. */
-  begin(request: ActionRequest & { action: GameAction }): Promise<boolean>;
+  begin(request: ActionRequest & { action: ControlAction }): Promise<boolean>;
 }
 
-type ControlCommand = GameAction | 'game-id';
+type ControlCommand = GameAction | 'reboot-vm' | 'game-id';
 export type RunCommand = (command: ControlCommand) => Promise<string>;
 
-/** The VM's control account accepts only these commands, for this one game. */
+/** The VM's control account accepts only these commands. */
+export const VM_TARGET = 'vm';
 const CONTROLLED_GAME = 'corekeeper';
 /** Stopping includes a world backup, so it can take a while. */
 const TIMEOUT_MS = 5 * 60_000;
@@ -61,30 +65,39 @@ const outcomes = new Map<string, ActionOutcome>([
   ['error backup', 'backup-failed'],
   ['error busy', 'busy'],
   ['error failed', 'failed'],
+  // The VM's control script is older than this backend.
+  ['Not allowed', 'failed'],
 ]);
 
 export function createGameControl(
   run: RunCommand | undefined,
   store: ActionStore,
 ): GameControl {
-  let running: ControlStatus['running'] = null;
-  let last: ControlStatus['last'] = null;
+  // One action at a time, whichever it is for.
+  let running: (ControlStatus['running'] & { target: string }) | null = null;
+  const last = new Map<string, ControlStatus['last']>();
 
   const isControlled = (gameId: string) =>
     run !== undefined && gameId === CONTROLLED_GAME;
 
   async function perform(
     runCommand: RunCommand,
-    action: GameAction,
+    target: string,
+    action: ControlAction,
     recordId: string,
   ): Promise<void> {
-    const outcome = await runCommand(action).then(
+    const command = action === 'reboot' ? 'reboot-vm' : action;
+    const outcome = await runCommand(command).then(
       (answer) => outcomes.get(answer) ?? 'unknown',
       () => 'unknown' as const,
     );
-    last = { action, outcome, finishedAt: new Date().toISOString() };
+    last.set(target, {
+      action,
+      outcome,
+      finishedAt: new Date().toISOString(),
+    });
     running = null;
-    console.log(`${CONTROLLED_GAME} ${action}: ${outcome}`);
+    console.log(`${target} ${action}: ${outcome}`);
     await store.finish(recordId, outcome).catch((error: unknown) => {
       console.error(
         'Could not record the result:',
@@ -94,11 +107,18 @@ export function createGameControl(
   }
 
   return {
-    getStatus(gameId) {
-      if (!isControlled(gameId)) {
+    getStatus(target) {
+      if (!run || (target !== VM_TARGET && !isControlled(target))) {
         return { enabled: false, running: null, last: null };
       }
-      return { enabled: true, running, last };
+      return {
+        enabled: true,
+        running:
+          running?.target === target
+            ? { action: running.action, startedAt: running.startedAt }
+            : null,
+        last: last.get(target) ?? null,
+      };
     },
 
     async getGameId(gameId) {
@@ -108,16 +128,16 @@ export function createGameControl(
     },
 
     async begin(request) {
-      if (!run || !isControlled(request.target)) {
-        throw new Error('This game cannot be controlled');
-      }
+      const { action, target } = request;
+      const allowed =
+        action === 'reboot' ? target === VM_TARGET : isControlled(target);
+      if (!run || !allowed) throw new Error('This cannot be controlled');
       if (running) return false;
-      const { action } = request;
-      running = { action, startedAt: new Date().toISOString() };
+      running = { target, action, startedAt: new Date().toISOString() };
       try {
         // Recorded first: nothing happens without a trace.
         const recordId = await store.begin(request);
-        void perform(run, action, recordId);
+        void perform(run, target, action, recordId);
         return true;
       } catch (error) {
         running = null;
