@@ -9,6 +9,10 @@ export type RecordedCause =
   | 'release'
   | 'crash'
   | 'reboot'
+  /** The game was on, but could not log in to Steam, so nobody could join. */
+  | 'steam'
+  /** The game closed while its service stayed on. */
+  | 'closed'
   /** Stopped normally, but not by anything the dashboard knows about. */
   | 'unknown';
 
@@ -36,7 +40,7 @@ export interface OutageStore {
   registerStart(startedAt: Date, build: string): Promise<OutageRecord | null>;
   beat(stoppedCleanly: boolean): Promise<void>;
   record(outage: OutageRecord): Promise<void>;
-  /** Ends an outage whose start the VM no longer remembers, such as after a reboot. */
+  /** Ends outages from before this moment, such as when a reboot hid how they ended. */
   closeOpen(target: OutageTarget, endedAt: Date): Promise<void>;
   getOutages(): Promise<OutageHistory>;
 }
@@ -90,7 +94,7 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
     async closeOpen(target, endedAt) {
       await pool.query(
         `UPDATE outage SET ended_at = $2
-         WHERE target = $1 AND ended_at IS NULL AND started_at <= $2`,
+         WHERE target = $1 AND ended_at IS NULL AND started_at < $2`,
         [target, endedAt],
       );
     },
@@ -107,7 +111,7 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
                WHERE v.target = 'vm' AND v.started_at <= o.ended_at
                  AND v.ended_at >= o.started_at
              ) THEN 'vm'
-             WHEN cause <> 'maintenance' AND EXISTS (
+             WHEN cause NOT IN ('maintenance', 'steam', 'closed') AND EXISTS (
                SELECT 1 FROM admin_action AS a
                WHERE (
                    (a.target = o.target AND a.action IN ('stop', 'restart'))

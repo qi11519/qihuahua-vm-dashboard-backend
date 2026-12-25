@@ -89,6 +89,17 @@ describe('readings', () => {
     });
   });
 
+  it('never shows a game as running when nobody can join', () => {
+    const broken = [...first, 'problem corekeeper steam 1766465955'];
+    expect(buildGameServers(parseSnapshot(broken), undefined)[0]).toMatchObject(
+      { state: 'not-joinable', runningSince: null, players: null },
+    );
+    const unclear = [...first, 'problem corekeeper other 1766465955'];
+    expect(buildGameServers(parseSnapshot(unclear), undefined)[0]?.state).toBe(
+      'running',
+    );
+  });
+
   it('works out CPU and network speed from two readings', () => {
     const overview = buildOverview(
       parseSnapshot(second),

@@ -81,7 +81,40 @@ describe('outage history', () => {
     await read(game('active', seconds(10), 0));
     await read(`service corekeeper loaded active ${seconds(10)}`);
     expect(recorded).toEqual([]);
-    expect(store.closeOpen).toHaveBeenCalledOnce();
+    // Once for before this start and once for since then, not on every reading.
+    expect(store.closeOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it('records when nobody could join, and the restart that fixed it', async () => {
+    const { store, recorded, read } = await setUp();
+    const broken = [
+      game('active', seconds(10), 0),
+      `problem corekeeper steam ${seconds(10)}`,
+    ];
+    await read(...broken);
+    await read(...broken);
+    expect(recorded).toEqual([
+      {
+        target: 'corekeeper',
+        startedAt: at(10),
+        endedAt: null,
+        cause: 'steam',
+      },
+    ]);
+
+    await read(game('active', seconds(4), seconds(5)));
+    await read(game('active', seconds(4), seconds(5)));
+    expect(store.closeOpen).toHaveBeenCalledWith('corekeeper', at(5));
+    expect(recorded[1]).toEqual({
+      target: 'corekeeper',
+      startedAt: at(5),
+      endedAt: at(4),
+      cause: 'steam',
+    });
+
+    // A later stop has nothing to do with the old problem.
+    await read(game('active', seconds(1), seconds(2)));
+    expect(recorded.at(-1)?.cause).toBe('unknown');
   });
 
   it('records a VM reboot, and not again on the next reading', async () => {

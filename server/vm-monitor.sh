@@ -14,6 +14,7 @@ MAINTENANCE_RUN=/run/dashboard-maintenance
 APT_LOG=/var/log/apt/history.log
 apt_log_seen='' update_runs=''
 ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
+ck_active='' ck_since=0 ck_steam_failed=0
 
 # CPU time and memory of one service, without file cache.
 service_usage() {
@@ -43,10 +44,11 @@ corekeeper_details() {
         ck_log_lines=0
       fi
       if [ "$ck_log_lines" = 0 ]; then echo "log-start corekeeper"; fi
-      ck_players=''
+      ck_players='' ck_steam_failed=0
       while IFS= read -r line; do
         case $line in
           "lines "*) ck_log_lines=${line#lines } ;;
+          "steam failed") ck_steam_failed=1 ;;
           "player "*) ck_players+="$line"$'\n' ;;
           *) echo "$line" ;;
         esac
@@ -58,11 +60,13 @@ corekeeper_details() {
           sub(/^\[userid:[0-9]+\] player /, "", name)
           sub(/ connected islocalplayer=.*$/, "", name)
           online[id] = substr(name, 1, 100)
+          joined = 1
         }
         /^Disconnected from userid:[0-9]+/ {
           id = $3; gsub(/[^0-9]/, "", id)
           delete online[id]
         }
+        /^(Platform init Steam failed|No platform interface available)/ { failed = 1 }
         # The join code and anything like a password never leave the server.
         NR > sent && NF && tolower($0) !~ /game.?id|password|token/ {
           fresh[count++] = substr($0, 1, 300)
@@ -71,6 +75,7 @@ corekeeper_details() {
           for (i = (count > 200 ? count - 200 : 0); i < count; i++) {
             print "log corekeeper " fresh[i]
           }
+          if (failed && !joined) print "steam failed"
           for (id in online) print "player corekeeper " online[id]
           print "lines " NR
         }
@@ -86,6 +91,31 @@ corekeeper_details() {
     if [ "$saved" -gt "$newest" ]; then newest=$saved; fi
   done
   if [ "$newest" -gt 0 ]; then echo "world corekeeper $newest"; fi
+}
+
+# The service can stay on after the game itself gave up. Then nobody can join.
+corekeeper_problem() {
+  local changed group key value memory='' pid name
+  [ "$ck_active" = active ] && [ "$ck_since" -gt 0 ] || return 0
+  changed=$(stat -c %Y "$CK_LOG" 2>/dev/null) || return 0
+  # An older log is from before this start.
+  if [ "$ck_steam_failed" = 1 ] && [ "$changed" -ge "$ck_since" ]; then
+    echo "problem corekeeper steam $ck_since"
+    return 0
+  fi
+  # Gives the game time to start, and needs both signs: no game program and hardly any memory.
+  if [ $((EPOCHSECONDS - ck_since)) -lt 60 ] || [ $((EPOCHSECONDS - changed)) -lt 30 ]; then return 0; fi
+  group=/sys/fs/cgroup$(systemctl show corekeeper -p ControlGroup --value)
+  while read -r key value; do
+    if [ "$key" = anon ]; then memory=$value; fi
+  done 2>/dev/null <"$group/memory.stat"
+  [ -n "$memory" ] && [ "$memory" -lt 100000000 ] && [ -r "$group/cgroup.procs" ] || return 0
+  while read -r pid; do
+    name=''
+    { read -r name <"/proc/$pid/comm"; } 2>/dev/null
+    if [[ $name == CoreKeeperServe* ]]; then return 0; fi
+  done <"$group/cgroup.procs"
+  echo "problem corekeeper closed $((changed > ck_since ? changed : ck_since))"
 }
 
 # Results written by the backup script. Nothing is printed before backups are set up.
@@ -214,8 +244,10 @@ snapshot() {
     done < <(systemctl show "$service" --timestamp=unix \
       -p LoadState,ActiveState,ActiveEnterTimestamp,ActiveExitTimestamp,NRestarts)
     echo "service $service ${load:-unknown} ${active:-unknown} ${since:-0} ${stopped:-0} ${restarts:-0}"
+    if [ "$service" = corekeeper ]; then ck_active=$active ck_since=${since:-0}; fi
   done
   corekeeper_details
+  corekeeper_problem
   backup_results
   maintenance_details
   recent_update_runs

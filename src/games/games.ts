@@ -2,11 +2,14 @@ import type { Maintenance } from '../maintenance/maintenance.js';
 import { toState, type ServiceState } from '../monitoring/service-state.js';
 import type { Snapshot } from '../monitoring/snapshot.js';
 
+/** "not-joinable" means the service is on, but the game did not load. */
+export type GameState = ServiceState | 'not-joinable';
+
 /** Values are null when they could not be measured, never zero. */
 export interface GameServer {
   id: string;
   name: string;
-  state: ServiceState;
+  state: GameState;
   runningSince: string | null;
   /** Share of the whole server's CPU, from 0 to 100. */
   cpuPercent: number | null;
@@ -58,7 +61,11 @@ export function buildGameServers(
   return registeredGames.map(({ id, name, unit }) => {
     const service = current.services.find((item) => item.unit === unit);
     const reading = current.games[unit];
-    const state = toState(service);
+    const serviceState = toState(service);
+    const state: GameState =
+      serviceState === 'running' && reading?.problem
+        ? 'not-joinable'
+        : serviceState;
     const isRunning = state === 'running';
     return {
       id,

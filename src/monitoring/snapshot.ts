@@ -54,6 +54,10 @@ export interface BackupReading {
   failedAtSeconds: number;
 }
 
+/** Why nobody can join although the service is on. */
+export const gameProblems = ['steam', 'closed'] as const;
+export type GameProblem = (typeof gameProblems)[number];
+
 export interface GameReading {
   /** CPU time used since the service started. */
   cpuMicroseconds?: number;
@@ -62,6 +66,8 @@ export interface GameReading {
   /** Missing when the player list could not be read. */
   players?: string[];
   savedAtSeconds?: number;
+  /** Set while the service is on but nobody can join. */
+  problem?: { reason: GameProblem; sinceSeconds: number };
   /** New lines from the game's own log. */
   logLines?: string[];
   /** True when the lines start over instead of following earlier ones. */
@@ -106,6 +112,11 @@ function readGameLine(line: string, games: Snapshot['games']): void {
     (game.logLines ??= []).push(rest);
   } else if (name === 'log-start') {
     game.logRestarted = true;
+  } else if (name === 'problem') {
+    const [word, since = ''] = rest.split(' ');
+    const reason = gameProblems.find((item) => item === word);
+    const [sinceSeconds] = readNumbers([since], 1) ?? [];
+    if (reason && sinceSeconds) game.problem = { reason, sinceSeconds };
   } else if (name === 'world') {
     const [savedAt] = readNumbers([rest], 1) ?? [];
     if (savedAt !== undefined) game.savedAtSeconds = savedAt;
@@ -128,7 +139,7 @@ export function parseSnapshot(lines: string[]): Snapshot {
   };
 
   for (const line of lines) {
-    if (/^(usage|players|player|world|log|log-start) /.test(line)) {
+    if (/^(usage|players|player|problem|world|log|log-start) /.test(line)) {
       readGameLine(line, snapshot.games);
       continue;
     }

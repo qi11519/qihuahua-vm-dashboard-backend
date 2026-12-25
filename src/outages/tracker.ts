@@ -1,4 +1,8 @@
-import type { ServiceReading, Snapshot } from '../monitoring/snapshot.js';
+import type {
+  GameProblem,
+  ServiceReading,
+  Snapshot,
+} from '../monitoring/snapshot.js';
 import type {
   OutageRecord,
   OutageStore,
@@ -75,6 +79,8 @@ export function startOutageTracker(
   /** The last moment the VM was known to be up. */
   let vmSeenAt: Date | undefined;
   const saved = new Map<string, string>();
+  /** Problems that a restart may be fixing right now. */
+  const problems = new Map<OutageTarget, GameProblem>();
   let queue: Promise<void> = Promise.resolve();
   let reported = false;
 
@@ -150,14 +156,43 @@ export function startOutageTracker(
       for (const { target, unit } of watched) {
         const reading = snapshot.services.find((item) => item.unit === unit);
         if (!reading) continue;
-        const { active, sinceSeconds } = reading;
+        const { active, sinceSeconds, stoppedSeconds } = reading;
+        const problem = snapshot.games[unit]?.problem;
+
+        // A stop ends the time that nobody could join. The stop has its own entry.
+        if (stoppedSeconds > 0) {
+          saveOnce(`${target} stopped`, String(stoppedSeconds), () =>
+            store.closeOpen(target, toDate(stoppedSeconds)),
+          );
+        }
         const outage = serviceOutage(target, reading, snapshot);
         if (outage) {
+          // Restarting to fix a problem belongs to that problem.
+          const fixing = problems.get(target);
+          if (outage.cause === 'unknown' && fixing) outage.cause = fixing;
           saveOnce(target, JSON.stringify(outage), () => store.record(outage));
         }
-        if (active === 'active' && sinceSeconds > 0) {
-          saveOnce(`${target} up`, String(sinceSeconds), () =>
-            store.closeOpen(target, toDate(sinceSeconds)),
+        if (active !== 'active' || sinceSeconds === 0) continue;
+        saveOnce(`${target} up`, String(sinceSeconds), () =>
+          store.closeOpen(target, toDate(sinceSeconds)),
+        );
+
+        const key = `${target} problem`;
+        if (problem) {
+          problems.set(target, problem.reason);
+          const startedAt = toDate(problem.sinceSeconds);
+          saveOnce(key, JSON.stringify(problem), () =>
+            store.record({
+              target,
+              startedAt,
+              endedAt: null,
+              cause: problem.reason,
+            }),
+          );
+        } else {
+          problems.delete(target);
+          saveOnce(key, `none ${sinceSeconds}`, () =>
+            store.closeOpen(target, now),
           );
         }
       }
