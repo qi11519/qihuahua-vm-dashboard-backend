@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 
 export type OutageTarget = 'vm' | 'backend' | 'website' | 'corekeeper';
 
-/** Causes that are saved. "vm" and "admin" are worked out when reading. */
+/** Causes that are saved. "vm", "admin" and "restore" are worked out when reading. */
 export type RecordedCause =
   | 'maintenance'
   | 'updates'
@@ -25,7 +25,7 @@ export interface OutageRecord {
 }
 
 export interface Outage extends Omit<OutageRecord, 'cause'> {
-  cause: RecordedCause | 'vm' | 'admin';
+  cause: RecordedCause | 'vm' | 'admin' | 'restore';
 }
 
 export interface OutageHistory {
@@ -111,10 +111,15 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
                WHERE v.target = 'vm' AND v.started_at <= o.ended_at
                  AND v.ended_at >= o.started_at
              ) THEN 'vm'
-             WHEN cause NOT IN ('maintenance', 'steam', 'closed') AND EXISTS (
-               SELECT 1 FROM admin_action AS a
+             WHEN cause IN ('maintenance', 'steam', 'closed') THEN cause
+             ELSE coalesce((
+               SELECT CASE WHEN a.action LIKE 'restore:%' THEN 'restore'
+                 ELSE 'admin' END
+               FROM admin_action AS a
                WHERE (
-                   (a.target = o.target AND a.action IN ('stop', 'restart'))
+                   (a.target = o.target AND (
+                     a.action IN ('stop', 'restart') OR a.action LIKE 'restore:%'
+                   ))
                    OR (a.target = 'vm' AND a.action = 'reboot')
                  )
                  AND a.requested_at <= o.started_at + interval '5 seconds'
@@ -123,8 +128,9 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
                    + CASE WHEN o.target = 'vm' THEN interval '2 minutes'
                        ELSE interval '0' END
                    >= o.started_at
-             ) THEN 'admin'
-             ELSE cause
+               ORDER BY a.requested_at DESC
+               LIMIT 1
+             ), cause)
            END AS cause
          FROM outage AS o
          WHERE started_at >= now() - interval '90 days'

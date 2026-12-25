@@ -5,11 +5,19 @@ import type { ActionRequest, ActionStore } from './action.store.js';
 export const gameActions = ['start', 'stop', 'restart'] as const;
 export type GameAction = (typeof gameActions)[number];
 /** Reboots the whole VM, after backing up the world and stopping the game. */
-export type ControlAction = GameAction | 'reboot';
+export type ControlAction = GameAction | 'reboot' | 'restore';
 
 /** "unknown" means the connection ended before the VM answered. */
 export type ActionOutcome =
-  'done' | 'backup-failed' | 'busy' | 'failed' | 'unknown';
+  | 'done'
+  | 'backup-failed'
+  | 'busy'
+  | 'failed'
+  /** The chosen backup is missing or damaged. Nothing was changed. */
+  | 'invalid'
+  /** The restored world did not load, so the world from before is back. */
+  | 'undone'
+  | 'unknown';
 
 export interface ControlStatus {
   enabled: boolean;
@@ -28,17 +36,26 @@ export interface GameControl {
   /** Null if the VM does not know it. */
   getGameId(gameId: string): Promise<string | null>;
   /** Returns false if another action is still running. */
-  begin(request: ActionRequest & { action: ControlAction }): Promise<boolean>;
+  begin(request: ControlRequest): Promise<boolean>;
 }
 
-type ControlCommand = GameAction | 'reboot-vm' | 'game-id';
+export interface ControlRequest extends ActionRequest {
+  action: ControlAction;
+  /** Which backup to restore. Needed only for that. */
+  backupId?: string;
+}
+
+type ControlCommand =
+  GameAction | 'reboot-vm' | 'game-id' | `restore ${string}`;
 export type RunCommand = (command: ControlCommand) => Promise<string>;
 
 /** The VM's control account accepts only these commands. */
 export const VM_TARGET = 'vm';
 const CONTROLLED_GAME = 'corekeeper';
 /** Stopping includes a world backup, so it can take a while. */
-const TIMEOUT_MS = 5 * 60_000;
+/** Restoring also waits until the game has loaded. */
+const TIMEOUT_MS = 10 * 60_000;
+const BACKUP_ID = /^\d{8}T\d{6}Z$/;
 
 export function sshControl(env: Env): RunCommand | undefined {
   if (env.CONTROL_SOURCE === 'off') return undefined;
@@ -65,6 +82,8 @@ const outcomes = new Map<string, ActionOutcome>([
   ['error backup', 'backup-failed'],
   ['error busy', 'busy'],
   ['error failed', 'failed'],
+  ['error invalid', 'invalid'],
+  ['error undone', 'undone'],
   // The VM's control script is older than this backend.
   ['Not allowed', 'failed'],
 ]);
@@ -84,9 +103,9 @@ export function createGameControl(
     runCommand: RunCommand,
     target: string,
     action: ControlAction,
+    command: ControlCommand,
     recordId: string,
   ): Promise<void> {
-    const command = action === 'reboot' ? 'reboot-vm' : action;
     const outcome = await runCommand(command).then(
       (answer) => outcomes.get(answer) ?? 'unknown',
       () => 'unknown' as const,
@@ -128,16 +147,28 @@ export function createGameControl(
     },
 
     async begin(request) {
-      const { action, target } = request;
+      const { action, target, backupId } = request;
       const allowed =
         action === 'reboot' ? target === VM_TARGET : isControlled(target);
       if (!run || !allowed) throw new Error('This cannot be controlled');
+      let command: ControlCommand;
+      if (action === 'restore') {
+        if (!backupId || !BACKUP_ID.test(backupId)) {
+          throw new Error('Unknown backup');
+        }
+        command = `restore ${backupId}`;
+      } else {
+        command = action === 'reboot' ? 'reboot-vm' : action;
+      }
       if (running) return false;
       running = { target, action, startedAt: new Date().toISOString() };
       try {
         // Recorded first: nothing happens without a trace.
-        const recordId = await store.begin(request);
-        void perform(run, target, action, recordId);
+        const recordId = await store.begin({
+          ...request,
+          action: backupId ? `${action}:${backupId}` : action,
+        });
+        void perform(run, target, action, command, recordId);
         return true;
       } catch (error) {
         running = null;

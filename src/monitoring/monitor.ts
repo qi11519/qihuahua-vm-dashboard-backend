@@ -20,7 +20,7 @@ import {
   type Overview,
 } from './overview.js';
 import { buildResources, type ResourceUse } from './resources.js';
-import { parseSnapshot, type Snapshot } from './snapshot.js';
+import { parseSnapshot, type Snapshot, type WorldBackup } from './snapshot.js';
 import type { TrafficCounter } from './traffic.store.js';
 
 export interface Monitor {
@@ -30,6 +30,8 @@ export interface Monitor {
   getGameLog(gameId: string): Pick<LogBuffer, 'read'>;
   /** Null while there are no readings. Private: admin only. */
   getBackups(): Backup[] | null;
+  /** Newest first. Null while there are no readings. Admin only. */
+  getWorldBackups(gameId: string): WorldBackup[] | null;
   /** What each service uses. Null while there are no readings. Admin only. */
   getResources(): ResourceUse[] | null;
   /** Null without readings, or before maintenance is set up. Admin only. */
@@ -219,6 +221,11 @@ export function startMonitor(
     getBackups() {
       const reading = fresh();
       return reading ? buildBackups(reading.snapshot, new Date()) : null;
+    },
+    getWorldBackups(gameId) {
+      const reading = fresh();
+      if (!reading || !isRegisteredGame(gameId)) return null;
+      return reading.snapshot.games[gameId]?.worldBackups ?? [];
     },
     getResources: () => fresh()?.resources ?? null,
     getUpdates() {

@@ -43,6 +43,7 @@ const app = createApp(
         ],
       }),
       getBackups: () => null,
+      getWorldBackups: () => null,
       getResources: () => null,
       getUpdates: () => null,
       getGameLog: () => createLogBuffer(),

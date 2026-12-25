@@ -58,6 +58,23 @@ export interface BackupReading {
 export const gameProblems = ['steam', 'closed'] as const;
 export type GameProblem = (typeof gameProblems)[number];
 
+export interface WorldBackup {
+  /** When it was made, such as 20261225T075645Z. */
+  id: string;
+  savedAt: string;
+  sizeBytes: number;
+}
+
+const BACKUP_ID = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z$/;
+
+function readWorldBackup(text: string): WorldBackup | undefined {
+  const [id = '', size = ''] = text.split(' ');
+  const [sizeBytes] = readNumbers([size], 1) ?? [];
+  const time = Date.parse(id.replace(BACKUP_ID, '$1-$2-$3T$4:$5:$6Z'));
+  if (!BACKUP_ID.test(id) || Number.isNaN(time) || !sizeBytes) return undefined;
+  return { id, savedAt: new Date(time).toISOString(), sizeBytes };
+}
+
 export interface GameReading {
   /** CPU time used since the service started. */
   cpuMicroseconds?: number;
@@ -66,6 +83,8 @@ export interface GameReading {
   /** Missing when the player list could not be read. */
   players?: string[];
   savedAtSeconds?: number;
+  /** Backups of the world on the VM, newest first. */
+  worldBackups?: WorldBackup[];
   /** Set while the service is on but nobody can join. */
   problem?: { reason: GameProblem; sinceSeconds: number };
   /** New lines from the game's own log. */
@@ -117,6 +136,9 @@ function readGameLine(line: string, games: Snapshot['games']): void {
     const reason = gameProblems.find((item) => item === word);
     const [sinceSeconds] = readNumbers([since], 1) ?? [];
     if (reason && sinceSeconds) game.problem = { reason, sinceSeconds };
+  } else if (name === 'world-backup') {
+    const backup = readWorldBackup(rest);
+    if (backup) (game.worldBackups ??= []).push(backup);
   } else if (name === 'world') {
     const [savedAt] = readNumbers([rest], 1) ?? [];
     if (savedAt !== undefined) game.savedAtSeconds = savedAt;
@@ -139,7 +161,11 @@ export function parseSnapshot(lines: string[]): Snapshot {
   };
 
   for (const line of lines) {
-    if (/^(usage|players|player|problem|world|log|log-start) /.test(line)) {
+    if (
+      /^(usage|players|player|problem|world|world-backup|log|log-start) /.test(
+        line,
+      )
+    ) {
       readGameLine(line, snapshot.games);
       continue;
     }

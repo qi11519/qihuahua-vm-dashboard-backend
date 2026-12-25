@@ -18,6 +18,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const backup = {
+  id: '20261225T075645Z',
+  savedAt: '2026-12-25T07:56:45.000Z',
+  sizeBytes: 5_100_755,
+};
+
 async function setup(run?: RunCommand) {
   const store = {
     begin: vi.fn(async () => '7'),
@@ -31,6 +37,10 @@ async function setup(run?: RunCommand) {
   const app = createApp(
     testAppOptions({
       authStore: auth.store,
+      monitor: {
+        ...testAppOptions().monitor,
+        getWorldBackups: () => [backup],
+      },
       control: createGameControl(run, store),
     }),
   );
@@ -42,7 +52,13 @@ async function setup(run?: RunCommand) {
       .set('Cookie', `session=${TOKEN}`)
       .set('Origin', origin)
       .send(body);
-  return { app, store, get, act };
+  const restore = (body: object) =>
+    request(app)
+      .post(`${GAME}/restore`)
+      .set('Cookie', `session=${TOKEN}`)
+      .set('Origin', ORIGIN)
+      .send(body);
+  return { app, store, get, act, restore };
 }
 
 describe('game server controls', () => {
@@ -61,6 +77,44 @@ describe('game server controls', () => {
       403,
     );
     expect(run).not.toHaveBeenCalled();
+  });
+
+  it('restores only a listed backup, and only after typing RESTORE', async () => {
+    const run = vi.fn(async () => 'error undone');
+    const { app, store, get, act, restore } = await setup(run);
+    expect((await request(app).get(`${GAME}/backups`)).status).toBe(401);
+    const visitor = await request(app)
+      .post(`${GAME}/restore`)
+      .set('Origin', ORIGIN)
+      .send({ backupId: backup.id, confirm: 'RESTORE' });
+    expect(visitor.status).toBe(401);
+
+    expect((await get('/backups')).body).toEqual({ backups: [backup] });
+    expect((await restore({ backupId: backup.id })).status).toBe(400);
+    expect(
+      (await restore({ backupId: backup.id, confirm: 'restore' })).status,
+    ).toBe(400);
+    for (const backupId of ['20260101T000000Z', '../../etc', 'x; reboot']) {
+      expect((await restore({ backupId, confirm: 'RESTORE' })).status).toBe(
+        404,
+      );
+    }
+    expect((await act({ action: 'restore' })).status).toBe(400);
+    expect(run).not.toHaveBeenCalled();
+
+    const accepted = await restore({ backupId: backup.id, confirm: 'RESTORE' });
+    expect(accepted.status).toBe(202);
+    expect(run).toHaveBeenCalledExactlyOnceWith(`restore ${backup.id}`);
+    expect(store.begin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actor: 'owner',
+        action: `restore:${backup.id}`,
+        target: 'corekeeper',
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(store.finish).toHaveBeenCalledWith('7', 'undone'),
+    );
   });
 
   it('runs one action at a time and records it', async () => {

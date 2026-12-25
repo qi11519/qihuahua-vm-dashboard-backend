@@ -128,6 +128,9 @@ backup_results() {
     { read -r failed <"$BACKUP_STATE/$kind.failed"; } 2>/dev/null
     echo "backup $kind ${saved:-0} ${size:-0} ${failed:-0}"
   done
+  while read -r saved size; do
+    echo "world-backup corekeeper $saved $size"
+  done 2>/dev/null <"$BACKUP_STATE/corekeeper.list"
 }
 
 # Waiting updates and the 6:00am maintenance. Nothing is printed before it is set up.

@@ -100,6 +100,22 @@ describe('readings', () => {
     );
   });
 
+  it('lists world backups and ignores anything unclear', () => {
+    const { games } = parseSnapshot([
+      'world-backup corekeeper 20261225T075645Z 5100755',
+      'world-backup corekeeper 20261399T075645Z 5',
+      'world-backup corekeeper ../x 5',
+      'world-backup corekeeper 20261225T043000Z',
+    ]);
+    expect(games.corekeeper?.worldBackups).toEqual([
+      {
+        id: '20261225T075645Z',
+        savedAt: '2026-12-25T07:56:45.000Z',
+        sizeBytes: 5100755,
+      },
+    ]);
+  });
+
   it('works out CPU and network speed from two readings', () => {
     const overview = buildOverview(
       parseSnapshot(second),

@@ -17,6 +17,7 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 - **Maintenance notice:** shows when software updates are planned or running for the game servers.
 - **Visitor access:** anyone can see the server overview, history and game servers. Everything else needs the admin login.
 - **Backup status and monthly traffic:** when each backup last succeeded and how much of the hosting plan's traffic is used, for the administrator.
+- **World backups:** the administrator can see when each game world backup was made and restore one. The current world is backed up first, and comes back by itself if the restored one does not load.
 - **Deployments:** progress and recent results of the frontend's and backend's releases, for the administrator.
 - **Live logs:** a read-only feed of the backend's messages and of each game server's log, for the administrator.
 

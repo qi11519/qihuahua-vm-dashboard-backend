@@ -25,6 +25,7 @@ export function testAppOptions(
       getGameServers: () => ({ status: 'unavailable' }),
       getGameLog: () => createLogBuffer(),
       getBackups: () => null,
+      getWorldBackups: () => null,
       getResources: () => null,
       getUpdates: () => null,
     },

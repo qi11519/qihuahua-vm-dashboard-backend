@@ -30,6 +30,7 @@ export interface AdminRouterOptions {
     Monitor,
     | 'getGameLog'
     | 'getBackups'
+    | 'getWorldBackups'
     | 'getResources'
     | 'getUpdates'
     | 'getGameServers'
@@ -41,6 +42,12 @@ export interface AdminRouterOptions {
   control: GameControl;
   deployments: DeploymentReader;
 }
+
+/** The word makes sure that a world is never replaced by a stray click. */
+const restoreSchema = z.strictObject({
+  backupId: z.string().max(20),
+  confirm: z.literal('RESTORE'),
+});
 
 const actionSchema = z.strictObject({ action: z.enum(gameActions) });
 
@@ -156,6 +163,7 @@ export function createAdminRouter({
     res: Response,
     target: string,
     action: ControlAction,
+    backupId?: string,
   ): Promise<void> {
     if (!control.getStatus(target).enabled) {
       res.status(404).json({ error: 'This cannot be controlled here' });
@@ -164,6 +172,7 @@ export function createAdminRouter({
     const accepted = await control.begin({
       action,
       target,
+      ...(backupId && { backupId }),
       actor: currentSession(res).username,
       ip: req.ip,
       requestId: res.locals.requestId as string,
@@ -191,6 +200,37 @@ export function createAdminRouter({
     }
     res.json(control.getStatus(id));
   });
+
+  router.get('/games/:id/backups', (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    // Null while the VM is not sending readings.
+    res.json({ backups: monitor.getWorldBackups(id) });
+  });
+
+  router.post(
+    '/games/:id/restore',
+    limitActions,
+    express.json({ limit: '1kb' }),
+    async (req: Request<{ id: string }>, res) => {
+      const { id } = req.params;
+      const input = restoreSchema.safeParse(req.body);
+      if (!input.success) {
+        res.status(400).json({ error: 'Choose a backup and type RESTORE' });
+        return;
+      }
+      const { backupId } = input.data;
+      const backups = isRegisteredGame(id) ? monitor.getWorldBackups(id) : null;
+      if (!backups?.some((backup) => backup.id === backupId)) {
+        res.status(404).json({ error: 'Unknown backup' });
+        return;
+      }
+      await beginAction(req, res, id, 'restore', backupId);
+    },
+  );
 
   router.get('/games/:id/game-id', async (req, res) => {
     res.json({ gameId: await control.getGameId(req.params.id) });
