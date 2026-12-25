@@ -43,7 +43,18 @@ const app = createApp(
         ],
       }),
       getBackups: () => null,
-      getWorldBackups: () => null,
+      getWorldBackups: () => [
+        {
+          id: 'do-not-show',
+          savedAt: '2026-12-24T08:00:00.000Z',
+          sizeBytes: 987654321,
+        },
+        {
+          id: 'do-not-show',
+          savedAt: '2026-12-24T02:00:00.000Z',
+          sizeBytes: 987654321,
+        },
+      ],
       getResources: () => null,
       getUpdates: () => null,
       getGameLog: () => createLogBuffer(),
@@ -61,6 +72,15 @@ describe('visitors', () => {
     const response = await request(app).get(path);
     expect(response.status).toBe(200);
     expect(response.text).not.toContain('do-not-show');
+  });
+
+  it('see only when the world was last backed up', async () => {
+    const response = await request(app).get('/api/public/games');
+    expect(response.body.servers[0].lastBackedUpAt).toBe(
+      '2026-12-24T08:00:00.000Z',
+    );
+    expect(response.text).not.toContain('2026-12-24T02:00');
+    expect(response.text).not.toContain('987654321');
   });
 
   it('see planned maintenance', async () => {

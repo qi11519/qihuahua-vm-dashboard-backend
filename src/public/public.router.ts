@@ -17,10 +17,11 @@ import {
 } from '../monitoring/history.store.js';
 import type { Monitor } from '../monitoring/monitor.js';
 import type { Overview } from '../monitoring/overview.js';
+import type { WorldBackup } from '../monitoring/snapshot.js';
 import type { Outage, OutageStore } from '../outages/outage.store.js';
 
 export interface PublicRouterOptions {
-  monitor: Pick<Monitor, 'getOverview' | 'getGameServers'>;
+  monitor: Pick<Monitor, 'getOverview' | 'getGameServers' | 'getWorldBackups'>;
   history: Pick<HistoryStore, 'getHistory' | 'getGameHistory'>;
   outages: Pick<OutageStore, 'getOutages'>;
   announcements: Pick<AnnouncementStore, 'get'>;
@@ -69,7 +70,7 @@ function publicOverview(overview: Overview) {
   };
 }
 
-function publicGame(game: GameServer) {
+function publicGame(game: GameServer, backups: WorldBackup[] | null) {
   return {
     id: game.id,
     name: game.name,
@@ -80,10 +81,15 @@ function publicGame(game: GameServer) {
     // The owner chose to show player names to visitors.
     players: game.players,
     lastSavedAt: game.lastSavedAt,
+    // Only when: the list and its sizes stay private. The newest comes first.
+    lastBackedUpAt: backups?.[0]?.savedAt ?? null,
   };
 }
 
-function publicGames(games: GameServers) {
+function publicGames(
+  games: GameServers,
+  getWorldBackups: Monitor['getWorldBackups'],
+) {
   if (games.status === 'unavailable') return { status: games.status };
   return {
     status: games.status,
@@ -92,7 +98,9 @@ function publicGames(games: GameServers) {
       state: games.maintenance.state,
       at: games.maintenance.at,
     },
-    servers: games.servers.map(publicGame),
+    servers: games.servers.map((game) =>
+      publicGame(game, getWorldBackups(game.id)),
+    ),
   };
 }
 
@@ -153,7 +161,7 @@ export function createPublicRouter({
   });
 
   router.get('/games', (_req, res) => {
-    res.json(publicGames(monitor.getGameServers()));
+    res.json(publicGames(monitor.getGameServers(), monitor.getWorldBackups));
   });
 
   router.get('/games/:id/history', async (req, res) => {
