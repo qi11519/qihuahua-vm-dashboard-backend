@@ -2,7 +2,10 @@ import type { Pool } from 'pg';
 
 export type OutageTarget = 'vm' | 'backend' | 'website' | 'corekeeper';
 
-/** Causes that are saved. "vm", "admin" and "restore" are worked out when reading. */
+/**
+ * Causes that are saved at first. "vm", "admin" and "restore" are worked out when
+ * reading; "admin" and "restore" are saved once the admin action is due to go.
+ */
 export type RecordedCause =
   | 'maintenance'
   | 'updates'
@@ -44,6 +47,36 @@ export interface OutageStore {
   closeOpen(target: OutageTarget, endedAt: Date): Promise<void>;
   getOutages(): Promise<OutageHistory>;
 }
+
+/** Finds the admin action behind an outage "o", or null. */
+const adminCause = `(
+  SELECT CASE WHEN a.action LIKE 'restore:%' THEN 'restore'
+    ELSE 'admin' END
+  FROM admin_action AS a
+  WHERE (
+      (a.target = o.target AND (
+        a.action IN ('stop', 'restart') OR a.action LIKE 'restore:%'
+      ))
+      OR (a.target = 'vm' AND a.action = 'reboot')
+    )
+    AND a.requested_at <= o.started_at + interval '5 seconds'
+    -- The VM goes down shortly after the reboot is accepted.
+    AND coalesce(a.finished_at, a.requested_at + interval '10 minutes')
+      + CASE WHEN o.target = 'vm' THEN interval '2 minutes'
+          ELSE interval '0' END
+      >= o.started_at
+  ORDER BY a.requested_at DESC
+  LIMIT 1
+)`;
+
+/**
+ * Admin actions are deleted before outages, so this keeps what they explained.
+ * It starts a day early, as an outage begins a little after its action.
+ */
+export const saveAdminCauses = `UPDATE outage AS o
+  SET cause = coalesce(${adminCause}, cause)
+  WHERE started_at < now() - interval '13 days'
+    AND cause NOT IN ('maintenance', 'steam', 'closed', 'admin', 'restore')`;
 
 export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
   return {
@@ -112,25 +145,7 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
                  AND v.ended_at >= o.started_at
              ) THEN 'vm'
              WHEN cause IN ('maintenance', 'steam', 'closed') THEN cause
-             ELSE coalesce((
-               SELECT CASE WHEN a.action LIKE 'restore:%' THEN 'restore'
-                 ELSE 'admin' END
-               FROM admin_action AS a
-               WHERE (
-                   (a.target = o.target AND (
-                     a.action IN ('stop', 'restart') OR a.action LIKE 'restore:%'
-                   ))
-                   OR (a.target = 'vm' AND a.action = 'reboot')
-                 )
-                 AND a.requested_at <= o.started_at + interval '5 seconds'
-                 -- The VM goes down shortly after the reboot is accepted.
-                 AND coalesce(a.finished_at, a.requested_at + interval '10 minutes')
-                   + CASE WHEN o.target = 'vm' THEN interval '2 minutes'
-                       ELSE interval '0' END
-                   >= o.started_at
-               ORDER BY a.requested_at DESC
-               LIMIT 1
-             ), cause)
+             ELSE coalesce(${adminCause}, cause)
            END AS cause
          FROM outage AS o
          WHERE started_at >= now() - interval '90 days'

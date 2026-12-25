@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { saveAdminCauses } from '../outages/outage.store.js';
 
 export interface MetricSample {
   at: Date;
@@ -103,6 +104,13 @@ export function createHistoryStore(pool: Pool): HistoryStore {
       }
       await pool.query(
         "DELETE FROM outage WHERE started_at < now() - interval '90 days'",
+      );
+      await pool.query(saveAdminCauses);
+      await pool.query(
+        "DELETE FROM admin_action WHERE requested_at < now() - interval '14 days'",
+      );
+      await pool.query(
+        "DELETE FROM auth_event WHERE occurred_at < now() - interval '14 days'",
       );
     },
 
