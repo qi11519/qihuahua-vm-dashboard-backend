@@ -4,6 +4,7 @@ import { createAnnouncementStore } from './announcements/announcement.store.js';
 import { createApp } from './app.js';
 import { createAuthStore } from './auth/auth.store.js';
 import { loadEnv, type Env } from './config/env.js';
+import { createDatabaseReader } from './database/details.js';
 import { createPool } from './database/pool.js';
 import { captureConsole, createLogBuffer } from './logs/log-buffer.js';
 import { createDeploymentReader } from './deployments/deployments.js';
@@ -60,6 +61,7 @@ const app = createApp({
   logs,
   control: createGameControl(sshControl(env), createActionStore(pool)),
   deployments: createDeploymentReader(),
+  database: createDatabaseReader(pool),
   logRequest: (line) => console.log(line),
 });
 

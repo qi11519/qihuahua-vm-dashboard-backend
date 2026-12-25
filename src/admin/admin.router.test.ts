@@ -244,6 +244,8 @@ describe('private details', () => {
     for (const path of [
       '/api/admin/resources',
       '/api/admin/outages',
+      '/api/admin/database',
+      '/api/admin/docker',
       '/api/admin/games/corekeeper/memory',
     ]) {
       expect((await request(app).get(path)).status).toBe(401);

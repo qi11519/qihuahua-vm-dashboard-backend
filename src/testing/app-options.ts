@@ -28,6 +28,7 @@ export function testAppOptions(
       getWorldBackups: () => null,
       getResources: () => null,
       getUpdates: () => null,
+      getDocker: () => null,
     },
     history: {
       getStartMemory: async () => null,
@@ -50,6 +51,15 @@ export function testAppOptions(
     }),
     deployments: {
       read: async () => ({ checkedAt: null, stale: false, projects: [] }),
+    },
+    database: {
+      read: async () => ({
+        version: '16.0',
+        startedAt: new Date(0),
+        sizeBytes: 1,
+        connections: { used: 1, limit: 100 },
+        tables: [],
+      }),
     },
     ...changes,
   };

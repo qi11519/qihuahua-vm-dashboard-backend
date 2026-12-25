@@ -33,6 +33,26 @@ export interface Snapshot {
   updateRuns: TimeSpan[];
   /** What each service uses, by unit name. */
   resources: Record<string, ResourceReading>;
+  /** Missing before the VM shares it. */
+  docker?: {
+    checkedAtSeconds: number;
+    version: string;
+    containers: ContainerReading[];
+  };
+}
+
+export interface ContainerReading {
+  name: string;
+  /** Docker's own word, such as "running" or "exited". */
+  status: string;
+  /** Zero means it has not happened yet. */
+  startedSeconds: number;
+  stoppedSeconds: number;
+  restarts: number;
+  exitCode: number;
+  builtSeconds: number;
+  id: string;
+  image: string;
 }
 
 export interface TimeSpan {
@@ -207,6 +227,34 @@ export function parseSnapshot(lines: string[]): Snapshot {
         memoryBytes: memory ?? 0,
         cacheBytes: cache ?? 0,
       };
+      continue;
+    }
+
+    if (name === 'docker') {
+      const [checked = '', version] = values;
+      const [checkedAtSeconds] = readNumbers([checked], 1) ?? [];
+      if (!checkedAtSeconds || !version) continue;
+      snapshot.docker = { checkedAtSeconds, version, containers: [] };
+      continue;
+    }
+
+    if (name === 'container') {
+      const [container, status, ...rest] = values;
+      const [started = 0, stopped = 0, restarts = 0, exitCode = 0, built = 0] =
+        readNumbers(rest.slice(0, 5), 5) ?? [];
+      const [id, image] = rest.slice(5);
+      if (!container || !status || !id || !image) continue;
+      snapshot.docker?.containers.push({
+        name: container,
+        status,
+        startedSeconds: started,
+        stoppedSeconds: stopped,
+        restarts,
+        exitCode,
+        builtSeconds: built,
+        id,
+        image,
+      });
       continue;
     }
 

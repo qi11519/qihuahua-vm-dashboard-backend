@@ -14,6 +14,8 @@ The API behind a personal dashboard for monitoring and managing a self-hosted se
 - **Restart and downtime history:** when the server, website, backend and game server were down over the past 90 days, and why when known, for the administrator. It also notices when a game server is on but nobody can join.
 - **Game server downtime:** anyone can see when a game server was down over the past 30 days, and whether it was planned maintenance. They can also see when its world was last backed up.
 - **Service details:** memory, file cache and CPU of each service, and how a game server's memory grew since it started, for the administrator.
+- **Database details:** size, connections, tables and last backup of the dashboard's own database, for the administrator.
+- **Docker details:** status, restarts, memory and CPU of each container, read-only and for the administrator.
 - **VM reboot:** the administrator can reboot the server. The world is backed up and the game stopped first.
 - **Maintenance notice:** shows when software updates are planned or running for the game servers.
 - **Announcements:** the administrator can post one short message that every visitor sees, until a chosen time or until it is removed.

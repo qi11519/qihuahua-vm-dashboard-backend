@@ -27,6 +27,7 @@ export interface AppDependencies {
   logs: AdminRouterOptions['logs'];
   control: AdminRouterOptions['control'];
   deployments: AdminRouterOptions['deployments'];
+  database: AdminRouterOptions['database'];
   checkDatabase: DatabaseCheck;
   /** Receives one line per change or failed request. */
   logRequest?: (line: string) => void;

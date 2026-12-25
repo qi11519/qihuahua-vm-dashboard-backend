@@ -57,6 +57,7 @@ const app = createApp(
       ],
       getResources: () => null,
       getUpdates: () => null,
+      getDocker: () => null,
       getGameLog: () => createLogBuffer(),
     },
   }),
@@ -101,6 +102,8 @@ describe('visitors', () => {
     ['/api/public/games/vm/outages', 404],
     ['/api/public/outages', 404],
     ['/api/public/logs', 404],
+    ['/api/public/database', 404],
+    ['/api/public/docker', 404],
     ['/api/public/games/corekeeper/logs', 404],
   ])('get an error for %s', async (path, status) => {
     expect((await request(app).get(path)).status).toBe(status);

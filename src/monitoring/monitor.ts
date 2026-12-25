@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { buildBackups, type Backup } from '../backups/backups.js';
 import type { Env } from '../config/env.js';
+import { buildDocker, type DockerDetails } from '../docker/docker.js';
 import {
   buildGameServers,
   isRegisteredGame,
@@ -34,6 +35,8 @@ export interface Monitor {
   getWorldBackups(gameId: string): WorldBackup[] | null;
   /** What each service uses. Null while there are no readings. Admin only. */
   getResources(): ResourceUse[] | null;
+  /** Null without readings, or before the VM shares it. Admin only. */
+  getDocker(): DockerDetails | null;
   /** Null without readings, or before maintenance is set up. Admin only. */
   getUpdates(): Updates | null;
   stop(): void;
@@ -228,6 +231,10 @@ export function startMonitor(
       return reading.snapshot.games[gameId]?.worldBackups ?? [];
     },
     getResources: () => fresh()?.resources ?? null,
+    getDocker() {
+      const reading = fresh();
+      return reading ? buildDocker(reading.snapshot, reading.resources) : null;
+    },
     getUpdates() {
       const reading = fresh();
       return reading ? buildUpdates(reading.snapshot, new Date()) : null;

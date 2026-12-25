@@ -11,6 +11,7 @@ CK_WORLDS=/opt/servers/corekeeper/data/worlds
 BACKUP_STATE=/var/lib/dashboard-backup
 MAINTENANCE_STATE=/var/lib/dashboard-maintenance
 MAINTENANCE_RUN=/run/dashboard-maintenance
+DOCKER_STATE=/var/lib/dashboard-docker
 APT_LOG=/var/log/apt/history.log
 apt_log_seen='' update_runs=''
 ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
@@ -131,6 +132,12 @@ backup_results() {
   while read -r saved size; do
     echo "world-backup corekeeper $saved $size"
   done 2>/dev/null <"$BACKUP_STATE/corekeeper.list"
+}
+
+# Written once a minute by a separate helper, because this account may not use Docker.
+docker_details() {
+  [ -r "$DOCKER_STATE/containers" ] || return 0
+  grep -E '^(docker|container) ' "$DOCKER_STATE/containers" | head -n 60
 }
 
 # Waiting updates and the 6:00am maintenance. Nothing is printed before it is set up.
@@ -255,6 +262,7 @@ snapshot() {
   maintenance_details
   recent_update_runs
   resource_details
+  docker_details
   echo "end"
 }
 

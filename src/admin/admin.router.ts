@@ -13,6 +13,7 @@ import {
   requireSameOrigin,
 } from '../auth/auth.middleware.js';
 import { createAuthRouter } from '../auth/auth.router.js';
+import type { DatabaseReader } from '../database/details.js';
 import type { DeploymentReader } from '../deployments/deployments.js';
 import {
   gameActions,
@@ -39,6 +40,8 @@ export interface AdminRouterOptions {
     | 'getWorldBackups'
     | 'getResources'
     | 'getUpdates'
+    | 'getDocker'
+    | 'getOverview'
     | 'getGameServers'
   >;
   history: Pick<HistoryStore, 'getStartMemory'>;
@@ -48,6 +51,7 @@ export interface AdminRouterOptions {
   logs: Pick<LogBuffer, 'read'>;
   control: GameControl;
   deployments: DeploymentReader;
+  database: DatabaseReader;
 }
 
 /** The word makes sure that a world is never replaced by a stray click. */
@@ -105,6 +109,7 @@ export function createAdminRouter({
   logs,
   control,
   deployments,
+  database,
 }: AdminRouterOptions): Router {
   const router = Router();
 
@@ -128,6 +133,29 @@ export function createAdminRouter({
 
   router.get('/resources', (_req, res) => {
     res.json({ services: monitor.getResources() });
+  });
+
+  /** Null while there are no readings. */
+  function findService(id: string) {
+    const overview = monitor.getOverview();
+    if (overview.status !== 'available') return null;
+    return overview.services.find((service) => service.id === id) ?? null;
+  }
+
+  router.get('/database', async (_req, res) => {
+    const backups = monitor.getBackups();
+    res.json({
+      service: findService('postgresql'),
+      backup: backups?.find((backup) => backup.id === 'dashboard') ?? null,
+      details: await database.read(),
+    });
+  });
+
+  router.get('/docker', (_req, res) => {
+    res.json({
+      service: findService('docker'),
+      details: monitor.getDocker(),
+    });
   });
 
   router.get('/outages', async (_req, res) => {
