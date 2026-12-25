@@ -55,7 +55,7 @@ const adminCause = `(
   FROM admin_action AS a
   WHERE (
       (a.target = o.target AND (
-        a.action IN ('stop', 'restart') OR a.action LIKE 'restore:%'
+        a.action IN ('stop', 'restart', 'update') OR a.action LIKE 'restore:%'
       ))
       OR (a.target = 'vm' AND a.action = 'reboot')
     )

@@ -26,6 +26,7 @@ export function testAppOptions(
       getGameLog: () => createLogBuffer(),
       getBackups: () => null,
       getWorldBackups: () => null,
+      getGameVersion: () => null,
       getResources: () => null,
       getUpdates: () => null,
       getDocker: () => null,

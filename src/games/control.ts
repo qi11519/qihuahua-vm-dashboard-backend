@@ -5,7 +5,7 @@ import type { ActionRequest, ActionStore } from './action.store.js';
 export const gameActions = ['start', 'stop', 'restart'] as const;
 export type GameAction = (typeof gameActions)[number];
 /** Reboots the whole VM, after backing up the world and stopping the game. */
-export type ControlAction = GameAction | 'reboot' | 'restore';
+export type ControlAction = GameAction | 'reboot' | 'restore' | 'update';
 
 /** "unknown" means the connection ended before the VM answered. */
 export type ActionOutcome =
@@ -15,7 +15,11 @@ export type ActionOutcome =
   | 'failed'
   /** The chosen backup is missing or damaged. Nothing was changed. */
   | 'invalid'
-  /** The restored world did not load, so the world from before is back. */
+  /** The new version could not be downloaded. Nothing was changed. */
+  | 'download-failed'
+  /** The newest version was already installed. Nothing was changed. */
+  | 'up-to-date'
+  /** The restored world or new version did not load, so the old one is back. */
   | 'undone'
   | 'unknown';
 
@@ -48,7 +52,7 @@ export interface ControlRequest extends ActionRequest {
 }
 
 type ControlCommand =
-  GameAction | 'reboot-vm' | 'game-id' | `restore ${string}`;
+  GameAction | 'update' | 'reboot-vm' | 'game-id' | `restore ${string}`;
 export type RunCommand = (
   command: ControlCommand,
   target: string,
@@ -61,6 +65,8 @@ const CONTROLLED_GAMES = ['corekeeper'];
 /** Stopping includes a world backup, so it can take a while. */
 /** Restoring also waits until the game has loaded. */
 const TIMEOUT_MS = 10 * 60_000;
+/** Updating also downloads the new version first. */
+const UPDATE_TIMEOUT_MS = 60 * 60_000;
 const BACKUP_ID = /^\d{8}T\d{6}Z$/;
 
 export function sshControl(env: Env): RunCommand | undefined {
@@ -73,7 +79,11 @@ export function sshControl(env: Env): RunCommand | undefined {
       execFile(
         'ssh',
         [...args, 'qihuahua-control', command],
-        { timeout: TIMEOUT_MS, maxBuffer: 4_096, windowsHide: true },
+        {
+          timeout: command === 'update' ? UPDATE_TIMEOUT_MS : TIMEOUT_MS,
+          maxBuffer: 4_096,
+          windowsHide: true,
+        },
         // The VM reports problems in its answer, so keep that when there is one.
         (error, stdout) => {
           if (stdout.trim()) resolve(stdout.trim());
@@ -90,6 +100,8 @@ const outcomes = new Map<string, ActionOutcome>([
   ['error failed', 'failed'],
   ['error invalid', 'invalid'],
   ['error undone', 'undone'],
+  ['error download', 'download-failed'],
+  ['error current', 'up-to-date'],
   // The VM's control script is older than this backend.
   ['Not allowed', 'failed'],
 ]);

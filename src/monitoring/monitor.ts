@@ -9,6 +9,7 @@ import {
   type GameServer,
   type GameServers,
 } from '../games/games.js';
+import { buildGameVersion, type GameVersion } from '../games/version.js';
 import { createLogBuffer, type LogBuffer } from '../logs/log-buffer.js';
 import {
   buildMaintenance,
@@ -33,6 +34,8 @@ export interface Monitor {
   getBackups(): Backup[] | null;
   /** Newest first. Null while there are no readings. Admin only. */
   getWorldBackups(gameId: string): WorldBackup[] | null;
+  /** Null without readings, or before the VM asks Steam. Admin only. */
+  getGameVersion(gameId: string): GameVersion | null;
   /** What each service uses. Null while there are no readings. Admin only. */
   getResources(): ResourceUse[] | null;
   /** Null without readings, or before the VM shares it. Admin only. */
@@ -229,6 +232,14 @@ export function startMonitor(
       const reading = fresh();
       if (!reading || !isRegisteredGame(gameId)) return null;
       return reading.snapshot.games[gameId]?.worldBackups ?? [];
+    },
+    getGameVersion(gameId) {
+      const reading = fresh();
+      if (!reading || !isRegisteredGame(gameId)) return null;
+      return buildGameVersion(
+        reading.snapshot.games[gameId]?.version,
+        new Date(),
+      );
     },
     getResources: () => fresh()?.resources ?? null,
     getDocker() {

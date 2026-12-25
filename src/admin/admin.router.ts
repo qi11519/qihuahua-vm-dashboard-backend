@@ -22,7 +22,7 @@ import {
   type ControlRequest,
   type GameControl,
 } from '../games/control.js';
-import { isRegisteredGame, otherGamesOn } from '../games/games.js';
+import { isRegisteredGame, listGames, otherGamesOn } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
 import type { HistoryStore } from '../monitoring/history.store.js';
 import type { Monitor } from '../monitoring/monitor.js';
@@ -38,6 +38,7 @@ export interface AdminRouterOptions {
     | 'getGameLog'
     | 'getBackups'
     | 'getWorldBackups'
+    | 'getGameVersion'
     | 'getResources'
     | 'getUpdates'
     | 'getDocker'
@@ -59,6 +60,9 @@ const restoreSchema = z.strictObject({
   backupId: z.string().max(20),
   confirm: z.literal('RESTORE'),
 });
+
+/** The word makes sure that a game is never updated by a stray click. */
+const updateSchema = z.strictObject({ confirm: z.literal('UPDATE') });
 
 const actionSchema = z.strictObject({
   action: z.enum(gameActions),
@@ -128,6 +132,9 @@ export function createAdminRouter({
       backups: monitor.getBackups(),
       traffic: await traffic.getTraffic(),
       updates: monitor.getUpdates(),
+      gameUpdates: listGames().filter(
+        ({ id }) => monitor.getGameVersion(id)?.updateAvailable,
+      ),
     });
   });
 
@@ -317,6 +324,36 @@ export function createAdminRouter({
         return;
       }
       await beginAction(req, res, id, 'restore', { backupId });
+    },
+  );
+
+  router.get('/games/:id/version', (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    res.json({ version: monitor.getGameVersion(id) });
+  });
+
+  router.post(
+    '/games/:id/update',
+    limitActions,
+    express.json({ limit: '1kb' }),
+    async (req: Request<{ id: string }>, res) => {
+      const { id } = req.params;
+      if (!updateSchema.safeParse(req.body).success) {
+        res.status(400).json({ error: 'Type UPDATE to confirm' });
+        return;
+      }
+      if (
+        !isRegisteredGame(id) ||
+        !monitor.getGameVersion(id)?.updateAvailable
+      ) {
+        res.status(404).json({ error: 'There is no update' });
+        return;
+      }
+      await beginAction(req, res, id, 'update');
     },
   );
 

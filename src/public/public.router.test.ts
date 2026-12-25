@@ -55,6 +55,7 @@ const app = createApp(
           sizeBytes: 987654321,
         },
       ],
+      getGameVersion: () => null,
       getResources: () => null,
       getUpdates: () => null,
       getDocker: () => null,
@@ -104,6 +105,7 @@ describe('visitors', () => {
     ['/api/public/logs', 404],
     ['/api/public/database', 404],
     ['/api/public/docker', 404],
+    ['/api/public/games/corekeeper/version', 404],
     ['/api/public/games/corekeeper/logs', 404],
   ])('get an error for %s', async (path, status) => {
     expect((await request(app).get(path)).status).toBe(status);

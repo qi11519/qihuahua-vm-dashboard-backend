@@ -233,6 +233,7 @@ describe('admin overview', () => {
       backups: null,
       traffic: null,
       updates: null,
+      gameUpdates: [],
     });
   });
 });
@@ -246,6 +247,7 @@ describe('private details', () => {
       '/api/admin/outages',
       '/api/admin/database',
       '/api/admin/docker',
+      '/api/admin/games/corekeeper/version',
       '/api/admin/games/corekeeper/memory',
     ]) {
       expect((await request(app).get(path)).status).toBe(401);

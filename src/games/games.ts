@@ -33,6 +33,10 @@ const registeredGames = [
   { id: 'corekeeper', name: 'Core Keeper', unit: 'corekeeper' },
 ];
 
+export function listGames(): { id: string; name: string }[] {
+  return registeredGames.map(({ id, name }) => ({ id, name }));
+}
+
 export function isRegisteredGame(id: string): boolean {
   return registeredGames.some((game) => game.id === id);
 }

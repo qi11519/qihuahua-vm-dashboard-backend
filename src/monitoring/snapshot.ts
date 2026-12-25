@@ -95,6 +95,14 @@ function readWorldBackup(text: string): WorldBackup | undefined {
   return { id, savedAt: new Date(time).toISOString(), sizeBytes };
 }
 
+export interface GameVersionReading {
+  installedBuild: number;
+  installedAtSeconds: number;
+  newestBuild: number;
+  releasedAtSeconds: number;
+  checkedAtSeconds: number;
+}
+
 export interface GameReading {
   /** CPU time used since the service started. */
   cpuMicroseconds?: number;
@@ -105,6 +113,8 @@ export interface GameReading {
   savedAtSeconds?: number;
   /** Backups of the world on the VM, newest first. */
   worldBackups?: WorldBackup[];
+  /** Missing before the VM asks Steam. */
+  version?: GameVersionReading;
   /** Set while the service is on but nobody can join. */
   problem?: { reason: GameProblem; sinceSeconds: number };
   /** New lines from the game's own log. */
@@ -156,6 +166,17 @@ function readGameLine(line: string, games: Snapshot['games']): void {
     const reason = gameProblems.find((item) => item === word);
     const [sinceSeconds] = readNumbers([since], 1) ?? [];
     if (reason && sinceSeconds) game.problem = { reason, sinceSeconds };
+  } else if (name === 'game-version') {
+    const [installed, installedAt, newest, released, checked] =
+      readNumbers(rest.split(' '), 5) ?? [];
+    if (!installed || !newest || !checked) return;
+    game.version = {
+      installedBuild: installed,
+      installedAtSeconds: installedAt ?? 0,
+      newestBuild: newest,
+      releasedAtSeconds: released ?? 0,
+      checkedAtSeconds: checked,
+    };
   } else if (name === 'world-backup') {
     const backup = readWorldBackup(rest);
     if (backup) (game.worldBackups ??= []).push(backup);
@@ -182,7 +203,7 @@ export function parseSnapshot(lines: string[]): Snapshot {
 
   for (const line of lines) {
     if (
-      /^(usage|players|player|problem|world|world-backup|log|log-start) /.test(
+      /^(usage|players|player|problem|world|world-backup|game-version|log|log-start) /.test(
         line,
       )
     ) {

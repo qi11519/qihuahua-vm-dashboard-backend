@@ -7,6 +7,8 @@ exec </dev/null
 SERVICES="corekeeper postgresql@16-main docker nginx"
 CORES=$(nproc)
 CK_LOG=/opt/servers/corekeeper/server/CoreKeeperServerLog.txt
+CK_MANIFEST=/opt/servers/corekeeper/server/steamapps/appmanifest_1963720.acf
+CK_NEWEST=/var/lib/dashboard-game-update/newest
 CK_WORLDS=/opt/servers/corekeeper/data/worlds
 BACKUP_STATE=/var/lib/dashboard-backup
 MAINTENANCE_STATE=/var/lib/dashboard-maintenance
@@ -134,6 +136,20 @@ backup_results() {
   done 2>/dev/null <"$BACKUP_STATE/corekeeper.list"
 }
 
+# The installed version, and the newest one that a separate helper asked Steam for.
+corekeeper_version() {
+  local key value build='' updated='' newest released checked
+  while read -r key value; do
+    value=${value//[!0-9]/}
+    case $key in
+      '"buildid"') build=$value ;;
+      '"LastUpdated"') updated=$value ;;
+    esac
+  done 2>/dev/null <"$CK_MANIFEST"
+  { read -r newest released checked <"$CK_NEWEST"; } 2>/dev/null || return 0
+  if [ -n "$build" ]; then echo "game-version corekeeper $build ${updated:-0} $newest $released $checked"; fi
+}
+
 # Written once a minute by a separate helper, because this account may not use Docker.
 docker_details() {
   [ -r "$DOCKER_STATE/containers" ] || return 0
@@ -258,6 +274,7 @@ snapshot() {
   done
   corekeeper_details
   corekeeper_problem
+  corekeeper_version
   backup_results
   maintenance_details
   recent_update_runs

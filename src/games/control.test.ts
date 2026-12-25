@@ -2,10 +2,12 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { hashSessionToken } from '../auth/session.js';
+import { parseSnapshot } from '../monitoring/snapshot.js';
 import { testAppOptions } from '../testing/app-options.js';
 import { createFakeAuthStore } from '../testing/fake-auth-store.js';
 import { createGameControl, type RunCommand } from './control.js';
 import type { GameServer } from './games.js';
+import { buildGameVersion } from './version.js';
 
 const ORIGIN = 'http://localhost:5173';
 const GAME = '/api/admin/games/corekeeper';
@@ -38,6 +40,12 @@ const game = (id: string, state: GameServer['state']): GameServer => ({
 
 async function setup(run?: RunCommand, others: GameServer[] = []) {
   let readable = true;
+  const version = {
+    installedAt: null,
+    releasedAt: null,
+    checkedAt: '',
+    updateAvailable: true as boolean | null,
+  };
   const store = {
     begin: vi.fn(async () => '7'),
     finish: vi.fn(async () => undefined),
@@ -53,6 +61,7 @@ async function setup(run?: RunCommand, others: GameServer[] = []) {
       monitor: {
         ...testAppOptions().monitor,
         getWorldBackups: () => [backup],
+        getGameVersion: () => version,
         getGameServers: () =>
           readable
             ? {
@@ -81,7 +90,13 @@ async function setup(run?: RunCommand, others: GameServer[] = []) {
       .set('Origin', ORIGIN)
       .send(body);
   const loseReadings = () => (readable = false);
-  return { app, store, get, act, restore, loseReadings };
+  const update = (body: object) =>
+    request(app)
+      .post(`${GAME}/update`)
+      .set('Cookie', `session=${TOKEN}`)
+      .set('Origin', ORIGIN)
+      .send(body);
+  return { app, store, get, act, restore, update, version, loseReadings };
 }
 
 describe('game server controls', () => {
@@ -340,5 +355,69 @@ describe('one game server at a time', () => {
     blind.loseReadings();
     expect((await blind.act(start())).status).toBe(503);
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe('game updates', () => {
+  it('start only for the admin, after typing UPDATE, when there is one', async () => {
+    const run = vi.fn(async () => 'error undone');
+    const { app, store, act, update, version } = await setup(run);
+    const visitor = await request(app)
+      .post(`${GAME}/update`)
+      .set('Origin', ORIGIN)
+      .send({ confirm: 'UPDATE' });
+    expect(visitor.status).toBe(401);
+    for (const body of [
+      {},
+      { confirm: 'update' },
+      { confirm: 'UPDATE', x: 1 },
+    ]) {
+      expect((await update(body)).status).toBe(400);
+    }
+    expect((await act({ action: 'update' })).status).toBe(400);
+    for (const nothing of [false, null]) {
+      version.updateAvailable = nothing;
+      expect((await update({ confirm: 'UPDATE' })).status).toBe(404);
+    }
+    expect(run).not.toHaveBeenCalled();
+
+    version.updateAvailable = true;
+    const accepted = await update({ confirm: 'UPDATE' });
+    expect(accepted.status).toBe(202);
+    expect(accepted.body.running.action).toBe('update');
+    expect(run).toHaveBeenCalledExactlyOnceWith('update', 'corekeeper');
+    await vi.waitFor(() =>
+      expect(store.finish).toHaveBeenCalledWith('7', 'undone'),
+    );
+  });
+
+  it.each([
+    ['error download', 'download-failed'],
+    ['error current', 'up-to-date'],
+  ])('report "%s" as %s', async (answer, outcome) => {
+    const { store, update } = await setup(async () => answer);
+    await update({ confirm: 'UPDATE' });
+    await vi.waitFor(() =>
+      expect(store.finish).toHaveBeenCalledWith('7', outcome),
+    );
+  });
+
+  it('are noticed by comparing builds, unless the check is old', () => {
+    const now = new Date('2026-12-25T12:00:00Z');
+    const checked = now.getTime() / 1000;
+    const available = (installed: number, newest: number, age = 0) =>
+      buildGameVersion(
+        parseSnapshot([
+          `game-version corekeeper ${installed} 1797940143 ${newest} 0 ${checked - age}`,
+        ]).games.corekeeper?.version,
+        now,
+      )?.updateAvailable;
+    expect(available(100, 200)).toBe(true);
+    expect(available(200, 200)).toBe(false);
+    expect(available(300, 200)).toBe(false);
+    expect(available(100, 200, 27 * 3_600)).toBeNull();
+    expect(buildGameVersion(undefined, now)).toBeNull();
+    const broken = parseSnapshot(['game-version corekeeper x 1 2 3 4']);
+    expect(broken.games.corekeeper?.version).toBeUndefined();
   });
 });
