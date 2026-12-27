@@ -70,10 +70,75 @@ describe('visitors', () => {
     '/api/public/history?range=1h',
     '/api/public/games',
     '/api/public/games/corekeeper/history?range=7d',
+    '/api/public/games/corekeeper/memory',
+    '/api/public/games/corekeeper/backups',
   ])('can open %s without logging in, and see nothing extra', async (path) => {
     const response = await request(app).get(path);
     expect(response.status).toBe(200);
     expect(response.text).not.toContain('do-not-show');
+  });
+
+  it('see when each backup was made, but nothing else about it', async () => {
+    const path = '/api/public/games/corekeeper/backups';
+    const response = await request(app).get(path);
+    expect(response.body).toEqual({
+      backups: ['2026-12-24T08:00:00.000Z', '2026-12-24T02:00:00.000Z'],
+    });
+    const none = await request(createApp(testAppOptions())).get(path);
+    expect(none.body).toEqual({ backups: null });
+    // The list with sizes, and restoring, stay with the admin.
+    const admin = '/api/admin/games/corekeeper/';
+    expect((await request(app).get(admin + 'backups')).status).toBe(401);
+    expect((await request(app).post(admin + 'restore')).status).not.toBe(202);
+    for (const page of ['backups', 'memory']) {
+      const unknown = await request(app).get(`/api/public/games/other/${page}`);
+      expect(unknown.status).toBe(404);
+    }
+  });
+
+  it('see the memory of the game, but not of other services', async () => {
+    const options = testAppOptions();
+    const use = { name: 'x', cpuPercent: 1 };
+    const response = await request(
+      createApp({
+        ...options,
+        monitor: {
+          ...options.monitor,
+          getGameServers: () => ({
+            status: 'available',
+            collectedAt: '2026-12-24T10:00:00.000Z',
+            maintenance: null,
+            servers: [
+              {
+                id: 'corekeeper',
+                name: 'Core Keeper',
+                state: 'running',
+                runningSince: '2026-12-24T09:00:00.000Z',
+                cpuPercent: 1,
+                memoryBytes: 300,
+                players: [],
+                lastSavedAt: null,
+              },
+            ],
+          }),
+          getResources: () => [
+            { ...use, id: 'nginx.service', memoryBytes: 987, cacheBytes: 654 },
+            {
+              ...use,
+              id: 'corekeeper.service',
+              memoryBytes: 300,
+              cacheBytes: 20,
+            },
+          ],
+        },
+        history: { ...options.history, getStartMemory: async () => 200 },
+      }),
+    ).get('/api/public/games/corekeeper/memory');
+    expect(response.body).toEqual({
+      memoryBytes: 300,
+      cacheBytes: 20,
+      startMemoryBytes: 200,
+    });
   });
 
   it('see only when the world was last backed up', async () => {

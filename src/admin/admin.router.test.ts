@@ -248,14 +248,13 @@ describe('private details', () => {
       '/api/admin/database',
       '/api/admin/docker',
       '/api/admin/games/corekeeper/version',
-      '/api/admin/games/corekeeper/memory',
     ]) {
       expect((await request(app).get(path)).status).toBe(401);
       const response = await request(app).get(path).set('Cookie', cookie);
       expect(response.status).toBe(200);
     }
     const unknown = await request(app)
-      .get('/api/admin/games/other/memory')
+      .get('/api/admin/games/other/version')
       .set('Cookie', cookie);
     expect(unknown.status).toBe(404);
   });

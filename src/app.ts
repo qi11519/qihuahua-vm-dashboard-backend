@@ -19,7 +19,7 @@ export interface AppDependencies {
   appOrigin: string;
   isProduction: boolean;
   monitor: AdminRouterOptions['monitor'] & PublicRouterOptions['monitor'];
-  history: AdminRouterOptions['history'] & PublicRouterOptions['history'];
+  history: PublicRouterOptions['history'];
   outages: AdminRouterOptions['outages'];
   announcements: AdminRouterOptions['announcements'] &
     PublicRouterOptions['announcements'];

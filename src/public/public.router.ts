@@ -21,8 +21,14 @@ import type { WorldBackup } from '../monitoring/snapshot.js';
 import type { Outage, OutageStore } from '../outages/outage.store.js';
 
 export interface PublicRouterOptions {
-  monitor: Pick<Monitor, 'getOverview' | 'getGameServers' | 'getWorldBackups'>;
-  history: Pick<HistoryStore, 'getHistory' | 'getGameHistory'>;
+  monitor: Pick<
+    Monitor,
+    'getOverview' | 'getGameServers' | 'getWorldBackups' | 'getResources'
+  >;
+  history: Pick<
+    HistoryStore,
+    'getHistory' | 'getGameHistory' | 'getStartMemory'
+  >;
   outages: Pick<OutageStore, 'getOutages'>;
   announcements: Pick<AnnouncementStore, 'get'>;
 }
@@ -81,7 +87,7 @@ function publicGame(game: GameServer, backups: WorldBackup[] | null) {
     // The owner chose to show player names to visitors.
     players: game.players,
     lastSavedAt: game.lastSavedAt,
-    // Only when: the list and its sizes stay private. The newest comes first.
+    // Only when: sizes stay private. The newest comes first.
     lastBackedUpAt: backups?.[0]?.savedAt ?? null,
   };
 }
@@ -182,6 +188,42 @@ export function createPublicRouter({
       return;
     }
     res.json(await history.getGameHistory(id, range.data));
+  });
+
+  router.get('/games/:id/memory', async (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    const games = monitor.getGameServers();
+    const game =
+      games.status === 'available'
+        ? games.servers.find((server) => server.id === id)
+        : undefined;
+    const since = game?.runningSince;
+    const use = monitor
+      .getResources()
+      ?.find((service) => service.id === `${id}.service`);
+    // Null values could not be measured, or the game is not running.
+    res.json({
+      memoryBytes: (since && use?.memoryBytes) || null,
+      cacheBytes: since && use ? use.cacheBytes : null,
+      startMemoryBytes: since
+        ? await history.getStartMemory(id, new Date(since))
+        : null,
+    });
+  });
+
+  router.get('/games/:id/backups', (req, res) => {
+    const { id } = req.params;
+    if (!isRegisteredGame(id)) {
+      res.status(404).json({ error: 'Unknown game server' });
+      return;
+    }
+    // Only when each was made, newest first. Null while the VM sends no readings.
+    const backups = monitor.getWorldBackups(id);
+    res.json({ backups: backups && backups.map(({ savedAt }) => savedAt) });
   });
 
   router.get('/games/:id/outages', async (req, res) => {

@@ -24,7 +24,6 @@ import {
 } from '../games/control.js';
 import { isRegisteredGame, listGames, otherGamesOn } from '../games/games.js';
 import type { LogBuffer } from '../logs/log-buffer.js';
-import type { HistoryStore } from '../monitoring/history.store.js';
 import type { Monitor } from '../monitoring/monitor.js';
 import type { TrafficStore } from '../monitoring/traffic.store.js';
 import type { OutageStore } from '../outages/outage.store.js';
@@ -45,7 +44,6 @@ export interface AdminRouterOptions {
     | 'getOverview'
     | 'getGameServers'
   >;
-  history: Pick<HistoryStore, 'getStartMemory'>;
   outages: Pick<OutageStore, 'getOutages'>;
   announcements: Pick<AnnouncementStore, 'post' | 'remove'>;
   traffic: Pick<TrafficStore, 'getTraffic'>;
@@ -106,7 +104,6 @@ export function createAdminRouter({
   appOrigin,
   isProduction,
   monitor,
-  history,
   outages,
   announcements,
   traffic,
@@ -196,31 +193,6 @@ export function createAdminRouter({
     res.json(
       monitor.getGameLog(id).read(query.data.instance, query.data.after),
     );
-  });
-
-  router.get('/games/:id/memory', async (req, res) => {
-    const { id } = req.params;
-    if (!isRegisteredGame(id)) {
-      res.status(404).json({ error: 'Unknown game server' });
-      return;
-    }
-    const games = monitor.getGameServers();
-    const game =
-      games.status === 'available'
-        ? games.servers.find((server) => server.id === id)
-        : undefined;
-    const since = game?.runningSince;
-    const use = monitor
-      .getResources()
-      ?.find((service) => service.id === `${id}.service`);
-    // Null values could not be measured, or the game is not running.
-    res.json({
-      memoryBytes: (since && use?.memoryBytes) || null,
-      cacheBytes: since && use ? use.cacheBytes : null,
-      startMemoryBytes: since
-        ? await history.getStartMemory(id, new Date(since))
-        : null,
-    });
   });
 
   const limitActions = rateLimit({
