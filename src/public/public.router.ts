@@ -104,9 +104,15 @@ function publicGames(
   };
 }
 
-/** Visitors learn that maintenance was planned, but no other reason. */
+/** Visitors learn about planned maintenance and daily restarts, but no other reason. */
 function publicOutage({ startedAt, endedAt, cause }: Outage) {
-  return { startedAt, endedAt, planned: cause === 'maintenance' };
+  const daily = cause === 'daily';
+  return {
+    startedAt,
+    endedAt,
+    planned: daily || cause === 'maintenance',
+    daily,
+  };
 }
 
 function publicAnnouncement({

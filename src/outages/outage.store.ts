@@ -7,6 +7,8 @@ export type OutageTarget = 'vm' | 'backend' | 'website' | 'corekeeper';
  * reading; "admin" and "restore" are saved once the admin action is due to go.
  */
 export type RecordedCause =
+  /** The restart every day at 5:00am, which keeps memory use low. */
+  | 'daily'
   | 'maintenance'
   | 'updates'
   | 'release'
@@ -76,7 +78,7 @@ const adminCause = `(
 export const saveAdminCauses = `UPDATE outage AS o
   SET cause = coalesce(${adminCause}, cause)
   WHERE started_at < now() - interval '13 days'
-    AND cause NOT IN ('maintenance', 'steam', 'closed', 'admin', 'restore')`;
+    AND cause NOT IN ('maintenance', 'daily', 'steam', 'closed', 'admin', 'restore')`;
 
 export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
   return {
@@ -144,7 +146,7 @@ export function createOutageStore(pool: Pick<Pool, 'query'>): OutageStore {
                WHERE v.target = 'vm' AND v.started_at <= o.ended_at
                  AND v.ended_at >= o.started_at
              ) THEN 'vm'
-             WHEN cause IN ('maintenance', 'steam', 'closed') THEN cause
+             WHEN cause IN ('maintenance', 'daily', 'steam', 'closed') THEN cause
              ELSE coalesce(${adminCause}, cause)
            END AS cause
          FROM outage AS o

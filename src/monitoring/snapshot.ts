@@ -115,6 +115,8 @@ export interface GameReading {
   worldBackups?: WorldBackup[];
   /** Missing before the VM asks Steam. */
   version?: GameVersionReading;
+  /** The latest daily restart. Missing before the first one. */
+  dailyRestart?: TimeSpan;
   /** Set while the service is on but nobody can join. */
   problem?: { reason: GameProblem; sinceSeconds: number };
   /** New lines from the game's own log. */
@@ -177,6 +179,13 @@ function readGameLine(line: string, games: Snapshot['games']): void {
       releasedAtSeconds: released ?? 0,
       checkedAtSeconds: checked,
     };
+  } else if (name === 'daily-restart') {
+    const [started, finished] = readNumbers(rest.split(' '), 2) ?? [];
+    if (!started || !finished) return;
+    game.dailyRestart = {
+      startedAtSeconds: started,
+      finishedAtSeconds: finished,
+    };
   } else if (name === 'world-backup') {
     const backup = readWorldBackup(rest);
     if (backup) (game.worldBackups ??= []).push(backup);
@@ -203,7 +212,7 @@ export function parseSnapshot(lines: string[]): Snapshot {
 
   for (const line of lines) {
     if (
-      /^(usage|players|player|problem|world|world-backup|game-version|log|log-start) /.test(
+      /^(usage|players|player|problem|world|world-backup|daily-restart|game-version|log|log-start) /.test(
         line,
       )
     ) {

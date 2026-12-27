@@ -158,6 +158,12 @@ describe('visitors', () => {
                 },
                 {
                   target: 'corekeeper',
+                  startedAt: ago(5),
+                  endedAt: ago(4.9),
+                  cause: 'daily',
+                },
+                {
+                  target: 'corekeeper',
                   startedAt: ago(31),
                   endedAt: ago(30.9),
                   cause: 'updates',
@@ -171,16 +177,29 @@ describe('visitors', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
       outages: [
-        { startedAt: expect.any(String), endedAt: null, planned: false },
+        {
+          startedAt: expect.any(String),
+          endedAt: null,
+          planned: false,
+          daily: false,
+        },
         {
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           planned: false,
+          daily: false,
         },
         {
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           planned: true,
+          daily: false,
+        },
+        {
+          startedAt: expect.any(String),
+          endedAt: expect.any(String),
+          planned: true,
+          daily: true,
         },
       ],
     });

@@ -14,6 +14,7 @@ BACKUP_STATE=/var/lib/dashboard-backup
 MAINTENANCE_STATE=/var/lib/dashboard-maintenance
 MAINTENANCE_RUN=/run/dashboard-maintenance
 DOCKER_STATE=/var/lib/dashboard-docker
+DAILY_STATE=/var/lib/dashboard-daily-restart
 APT_LOG=/var/log/apt/history.log
 apt_log_seen='' update_runs=''
 ck_log_seen='' ck_log_file='' ck_log_size=0 ck_log_lines=0 ck_players=''
@@ -170,6 +171,15 @@ maintenance_details() {
   fi
 }
 
+# When the 5:00am restart last ran, for each game. Nothing is printed before it is set up.
+daily_restarts() {
+  local file started finished
+  for file in "$DAILY_STATE"/*; do
+    { read -r started finished <"$file"; } 2>/dev/null || continue
+    echo "daily-restart ${file##*/} $started $finished"
+  done
+}
+
 # When software was last updated: start and end times only, read again only on change.
 recent_update_runs() {
   local seen
@@ -277,6 +287,7 @@ snapshot() {
   corekeeper_version
   backup_results
   maintenance_details
+  daily_restarts
   recent_update_runs
   resource_details
   docker_details

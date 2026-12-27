@@ -54,12 +54,19 @@ function serviceOutage(
   const isUp = active === 'active' || active === 'reloading';
   // Up, but the last stop is newer: the reading was taken in between.
   if (isUp !== sinceSeconds >= stoppedSeconds) return undefined;
+  const daily = snapshot.games[reading.unit]?.dailyRestart;
+  const isDaily =
+    daily &&
+    stoppedSeconds >= daily.startedAtSeconds &&
+    stoppedSeconds <= daily.finishedAtSeconds;
   const crashed = active === 'failed' || restarts > 0;
   return {
     target,
     startedAt: toDate(stoppedSeconds),
     endedAt: isUp ? toDate(sinceSeconds) : null,
-    cause: causeAt(stoppedSeconds, snapshot) ?? (crashed ? 'crash' : 'unknown'),
+    cause: isDaily
+      ? 'daily'
+      : (causeAt(stoppedSeconds, snapshot) ?? (crashed ? 'crash' : 'unknown')),
   };
 }
 

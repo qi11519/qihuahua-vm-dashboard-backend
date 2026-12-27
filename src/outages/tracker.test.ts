@@ -76,6 +76,25 @@ describe('outage history', () => {
     ]);
   });
 
+  it('recognises the daily restart, but not a later stop', async () => {
+    const { recorded, read } = await setUp();
+    const daily = `daily-restart corekeeper ${seconds(12)} ${seconds(9)}`;
+    // The result is written a little after the game is back.
+    await read(game('active', seconds(10), seconds(11)));
+    await read(game('active', seconds(10), seconds(11)), daily);
+    await read(game('active', seconds(4), seconds(5)), daily);
+    await read(
+      game('active', seconds(10), seconds(11)),
+      'daily-restart corekeeper x',
+    );
+    expect(recorded.map(({ cause }) => cause)).toEqual([
+      'unknown',
+      'daily',
+      'unknown',
+      'unknown',
+    ]);
+  });
+
   it('records nothing without a stop, or from an older VM script', async () => {
     const { store, recorded, read } = await setUp();
     await read(game('active', seconds(10), 0));
