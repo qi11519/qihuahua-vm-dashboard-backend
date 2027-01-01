@@ -35,6 +35,8 @@ export interface PublicRouterOptions {
 
 const rangeSchema = z.enum(Object.keys(historyRanges) as HistoryRange[]);
 const PUBLIC_OUTAGE_MS = 30 * 86_400_000;
+/** A reboot stops the game first, so the VM goes down a little later. */
+const REBOOT_DELAY_MS = 10 * 60_000;
 const RANGE_ERROR = { error: 'Choose a range of 1h, 24h or 7d' };
 
 /*
@@ -110,15 +112,54 @@ function publicGames(
   };
 }
 
-/** Visitors learn about planned maintenance and daily restarts, but no other reason. */
-function publicOutage({ startedAt, endedAt, cause }: Outage) {
+/** Visitors learn about planned maintenance, daily restarts and VM reboots only. */
+function publicOutage({ target, startedAt, endedAt, cause }: Outage) {
   const daily = cause === 'daily';
   return {
     startedAt,
     endedAt,
     planned: daily || cause === 'maintenance',
     daily,
+    vm: target === 'vm',
   };
+}
+
+type PublicOutage = ReturnType<typeof publicOutage>;
+
+const endOf = ({ endedAt }: PublicOutage) => endedAt?.getTime() ?? Infinity;
+
+/** One entry for a VM outage and the game downtime around it. */
+function joinOutages(vm: PublicOutage, games: PublicOutage[]): PublicOutage {
+  const all = [vm, ...games];
+  const first = all.reduce((a, b) => (b.startedAt < a.startedAt ? b : a));
+  const last = all.reduce((a, b) => (endOf(b) > endOf(a) ? b : a));
+  return {
+    startedAt: first.startedAt,
+    endedAt: last.endedAt,
+    planned: all.some(({ planned, daily }) => planned && !daily),
+    daily: false,
+    // Not when the game was already down for another reason.
+    vm:
+      first.vm ||
+      vm.startedAt.getTime() - first.startedAt.getTime() <= REBOOT_DELAY_MS,
+  };
+}
+
+/** The game is down whenever the VM is. Newest first. */
+function gameOutages(id: string, outages: Outage[]): PublicOutage[] {
+  let entries = outages.filter(({ target }) => target === id).map(publicOutage);
+  for (const vm of outages
+    .filter(({ target }) => target === 'vm')
+    .map(publicOutage)) {
+    const overlaps = (game: PublicOutage) =>
+      game.startedAt.getTime() < endOf(vm) &&
+      vm.startedAt.getTime() < endOf(game);
+    entries = [
+      ...entries.filter((entry) => !overlaps(entry)),
+      joinOutages(vm, entries.filter(overlaps)),
+    ];
+  }
+  return entries.sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
 }
 
 function publicAnnouncement({
@@ -235,13 +276,13 @@ export function createPublicRouter({
     const since = Date.now() - PUBLIC_OUTAGE_MS;
     const recorded = await outages.getOutages();
     res.json({
-      // Newest first. Only this game: other downtime stays private.
-      outages: recorded.outages
-        .filter(
-          ({ target, startedAt, endedAt }) =>
-            target === id && (!endedAt || startedAt.getTime() >= since),
-        )
-        .map(publicOutage),
+      // Only this game and the VM under it: other downtime stays private.
+      outages: gameOutages(
+        id,
+        recorded.outages.filter(
+          ({ startedAt, endedAt }) => !endedAt || startedAt.getTime() >= since,
+        ),
+      ),
     });
   });
 

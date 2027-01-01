@@ -176,7 +176,7 @@ describe('visitors', () => {
     expect((await request(app).get(path)).status).toBe(status);
   });
 
-  it('see when a game was down, but only a planned reason', async () => {
+  it('see when a game was down, with only a planned or VM reason', async () => {
     const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
     const response = await request(
       createApp(
@@ -247,25 +247,89 @@ describe('visitors', () => {
           endedAt: null,
           planned: false,
           daily: false,
+          vm: false,
         },
         {
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           planned: false,
           daily: false,
+          vm: true,
+        },
+        {
+          startedAt: expect.any(String),
+          endedAt: expect.any(String),
+          planned: false,
+          daily: false,
+          vm: false,
         },
         {
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           planned: true,
           daily: false,
+          vm: false,
         },
         {
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           planned: true,
           daily: true,
+          vm: false,
         },
+      ],
+    });
+  });
+
+  it('see one entry when a VM reboot and game downtime overlap', async () => {
+    const start = Date.now() - 86_400_000;
+    const at = (minutes: number) => new Date(start + minutes * 60_000);
+    const outage = (
+      target: 'vm' | 'corekeeper',
+      from: number,
+      to: number,
+      cause: 'reboot' | 'admin' | 'daily' | 'maintenance' | 'crash',
+    ) => ({ target, startedAt: at(from), endedAt: at(to), cause });
+    const response = await request(
+      createApp(
+        testAppOptions({
+          outages: {
+            getOutages: async () => ({
+              recordedSince: at(-1000),
+              outages: [
+                // Down long before the VM was rebooted.
+                outage('vm', 360, 362, 'reboot'),
+                outage('corekeeper', 300, 363, 'crash'),
+                outage('vm', 201, 203, 'reboot'),
+                outage('corekeeper', 200, 204, 'maintenance'),
+                outage('vm', 101, 103, 'reboot'),
+                outage('corekeeper', 100, 102, 'daily'),
+                outage('vm', 1, 3, 'admin'),
+                outage('corekeeper', 0, 4, 'admin'),
+              ],
+            }),
+          },
+        }),
+      ),
+    ).get('/api/public/games/corekeeper/outages');
+    const entry = (
+      from: number,
+      to: number,
+      planned: boolean,
+      vm: boolean,
+    ) => ({
+      startedAt: at(from).toISOString(),
+      endedAt: at(to).toISOString(),
+      planned,
+      daily: false,
+      vm,
+    });
+    expect(response.body).toEqual({
+      outages: [
+        entry(300, 363, false, false),
+        entry(200, 204, true, true),
+        entry(100, 103, false, true),
+        entry(0, 4, false, true),
       ],
     });
   });
